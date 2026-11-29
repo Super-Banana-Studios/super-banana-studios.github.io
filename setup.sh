@@ -94,11 +94,12 @@ machine=$(uname -m)
 case "$kernel" in
 	Darwin) os=macos ;;
 	MINGW* | MSYS* | CYGWIN*) os=windows ;;
+	Linux) os=linux ;;
 	*) os=$kernel ;;
 esac
 
 unsupported() {
-	fail "This line supports Windows 11 (x64) and Macs with Apple Silicon. Your machine is $*."
+	fail "This line supports Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is $*."
 }
 
 case "$os" in
@@ -109,12 +110,20 @@ case "$os" in
 	windows)
 		[ "$machine" = x86_64 ] || unsupported "Windows on $machine"
 		;;
+	linux)
+		[ "$machine" = x86_64 ] || unsupported "Linux on $machine"
+		[ "$(id -u)" != 0 ] || fail "Run this line as yourself, without sudo. It will ask for your password when it needs it."
+		;;
 	*)
 		unsupported "$kernel $machine"
 		;;
 esac
 
-say "Setting up $repo on $(if [ "$os" = macos ]; then echo "macOS ($machine)"; else echo "Windows ($machine)"; fi)."
+case "$os" in
+	macos) say "Setting up $repo on macOS ($machine)." ;;
+	linux) say "Setting up $repo on Linux ($machine)." ;;
+	*) say "Setting up $repo on Windows ($machine)." ;;
+esac
 say "You need administrator rights on this machine and a GitHub account in the organization."
 
 if [ "$os" = macos ]; then
@@ -136,6 +145,32 @@ if [ "$os" = macos ]; then
 		admin_notice
 		step "Installing the GitHub CLI"
 		brew install gh || fail "The GitHub CLI did not install."
+	fi
+fi
+
+# Linux: the system package manager installs whichever of the three is missing - pacman on Arch
+# and its derivatives, apt on Debian and Ubuntu, dnf on Fedora. A tool that is already there stays
+# as it is, whoever installed it, and is updated with the rest of the system.
+if [ "$os" = linux ]; then
+	missing=""
+	command -v git >/dev/null 2>&1 || missing="$missing git"
+	git lfs version >/dev/null 2>&1 || missing="$missing git-lfs"
+	command -v gh >/dev/null 2>&1 || missing="$missing gh"
+	if [ -n "$missing" ]; then
+		admin_notice
+		step "Installing$missing"
+		if command -v pacman >/dev/null 2>&1; then
+			# Arch names the GitHub CLI github-cli.
+			sudo pacman -S --needed --noconfirm $(printf '%s\n' $missing | sed 's/^gh$/github-cli/') ||
+				fail "pacman did not install$missing."
+		elif command -v apt-get >/dev/null 2>&1; then
+			sudo apt-get update && sudo apt-get install -y $missing ||
+				fail "apt did not install$missing."
+		elif command -v dnf >/dev/null 2>&1; then
+			sudo dnf install -y $missing || fail "dnf did not install$missing."
+		else
+			fail "This Linux has none of pacman, apt or dnf. Install$missing yourself, then run the line again."
+		fi
 	fi
 fi
 
