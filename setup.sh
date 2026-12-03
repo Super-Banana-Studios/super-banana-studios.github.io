@@ -1,12 +1,13 @@
 #!/bin/bash
 #
-# setup-git - the first half of "one line from a bare machine to a working checkout".
+# The starter - the first half of the setup line and of every superb-update run.
 #
 #   setup.sh <owner>/<repo> [--branch <branch>] [--path <directory>]
 #
-# Installs git, git-lfs and gh, signs you in to GitHub as yourself, checks that you can see the project
+# Installs git, git-lfs and gh, signs you in to GitHub as yourself, checks that you can see the
 # repository, then fetches tools/setup.sh from that repository's main branch and hands over to
-# it with the same arguments.
+# it with the same arguments. The setup lines name Super-Banana-Studios/setup. The arguments are
+# frozen: published lines are never reissued, so a new argument can only be optional.
 
 set -u
 
@@ -30,9 +31,9 @@ fail() {
 usage() {
 	say "Usage: setup.sh <owner>/<repo> [--branch <branch>] [--path <directory>]"
 	say ""
-	say "  <owner>/<repo>   the project repository, for example my-org/my-project"
-	say "  --branch         the branch to check out; the default branch when left out"
-	say "  --path           where to put the checkout; the repository name here when left out"
+	say "  <owner>/<repo>   the repository whose tools/setup.sh runs next, for example Super-Banana-Studios/setup"
+	say "  --branch         passed on to that script"
+	say "  --path           passed on to that script"
 }
 
 admin_notice() {
