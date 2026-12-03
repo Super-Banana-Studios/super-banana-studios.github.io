@@ -1,5 +1,5 @@
 @echo off
-rem Sets up this machine and updates every Super Banana project in this folder.
+rem The setup line for this Windows PC. After the first run, use superb-update.
 cd /d "%~dp0"
 goto run
 rem Keep this line 105 bytes long, so the pause below is where a launcher from before 2026-10-15 goes on.

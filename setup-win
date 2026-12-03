@@ -1,14 +1,17 @@
-# The line that sets up this machine and every Super Banana project in the current folder, on
-# Windows:
+# The setup line of a Windows machine:
 #
 #   irm https://super-banana-studios.github.io/setup-win | iex
 #
+# A person runs it once. It installs the tools, updates every Super Banana repository it finds on
+# the machine, and writes the command superb-update.cmd into %USERPROFILE%\.local\bin.
+# superb-update runs setup.ps1 the way super-banana.cmd next to this file does, so every later run
+# takes the latest script.
+#
 # `irm ... | iex` cannot pass arguments to what it runs - the script arrives as text and nothing
-# else - so the repository whose tools/setup.sh does the work is named here. That script takes
-# the folder the window stands in as the projects folder. super-banana.cmd next to this file does
-# the same from the folder it lies in, with a double click, but downloads setup.ps1 and runs it as
-# a file: Microsoft Defender takes `powershell -ExecutionPolicy Bypass -Command "irm ... | iex"`
-# started from a batch file for Trojan:Win32/Commando.A!ml and kills it (2026-10-15).
+# else - so the repository whose tools/setup.sh does the work is named here. super-banana.cmd and
+# superb-update download setup.ps1 and run it as a file: Microsoft Defender takes
+# `powershell -ExecutionPolicy Bypass -Command "irm ... | iex"` started from a batch file for
+# Trojan:Win32/Commando.A!ml and kills it (2026-10-15).
 #
 # No `exit` anywhere: this runs inside the person's own PowerShell window, and `exit` closes that
 # window rather than this script (measured on 5.1.26100.9444).

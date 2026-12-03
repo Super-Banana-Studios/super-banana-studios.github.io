@@ -1,11 +1,11 @@
 #
-# setup-git - the Windows entry point of "one line from a bare machine to a working checkout".
+# The Windows entry point of the setup line and of every superb-update run.
 #
 #   & ([scriptblock]::Create((irm https://super-banana-studios.github.io/setup.ps1))) -Repo <owner>/<repo>
 #
 # This file installs what the starter needs - Git for Windows (which brings bash, git-lfs and
-# curl) and the GitHub CLI - and then hands over to
-# setup.sh, which is the one implementation of the starter on every system.
+# curl) and the GitHub CLI - and then hands over to setup.sh, which is the one implementation of
+# the starter on every system.
 #
 param(
     [Parameter(Position = 0)] [string] $Repo,
@@ -117,7 +117,7 @@ try {
     $architecture = Get-MachineArchitecture
     $version = [Environment]::OSVersion.Version
     if ($architecture -ne 'AMD64' -or $version.Build -lt 22000) {
-        throw "This line supports Windows 11 (x64) and Macs with Apple Silicon. Your machine is Windows $($version.Major).$($version.Minor) build $($version.Build) ($architecture)."
+        throw "This line supports Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is Windows $($version.Major).$($version.Minor) build $($version.Build) ($architecture)."
     }
 
     # A window opened before an earlier run installed Git or the GitHub CLI still has the old
@@ -162,26 +162,16 @@ Windows cannot find winget, the installer this line uses. On a machine that has 
     if ($Branch) { $arguments += @('--branch', $Branch) }
     if ($Path) { $arguments += @('--path', $Path) }
 
-    # The project's setup script writes the folder of the checkout here when it finishes. This
-    # window is the person's own, and people new to a terminal type `claude` in it right after the
-    # run - so it moves to that folder and picks up the PATH the run wrote, and `claude` starts
-    # in the project rather than wherever the window was (Ivan, 2026-09-25).
-    $checkoutFile = Join-Path $env:TEMP 'superb-setup.checkout'
-    Remove-Item $checkoutFile -ErrorAction SilentlyContinue
-
     & $bash $arguments
     if ($LASTEXITCODE -ne 0) {
         Write-Host ''
         Write-Host "Setup stopped (exit code $LASTEXITCODE). The message above says what to do." -ForegroundColor Red
     }
-    elseif (Test-Path $checkoutFile) {
-        $checkout = (Get-Content $checkoutFile -TotalCount 1).Trim()
-        if ($checkout -and (Test-Path $checkout)) {
-            $paths = (@([Environment]::GetEnvironmentVariable('Path', 'User'), [Environment]::GetEnvironmentVariable('Path', 'Machine'), $env:Path) -join ';').Split(';')
-            $env:Path = ($paths | Where-Object { $_ } | Select-Object -Unique) -join ';'
-            Set-Location $checkout
-            Write-Host "This window is now in $checkout - type claude to start." -ForegroundColor Green
-        }
+    else {
+        # The run wrote superb-update and maybe claude into a folder it put on the user PATH. This
+        # window is the person's own, so it picks up that PATH and both commands work here at once.
+        $paths = (@([Environment]::GetEnvironmentVariable('Path', 'User'), [Environment]::GetEnvironmentVariable('Path', 'Machine'), $env:Path) -join ';').Split(';')
+        $env:Path = ($paths | Where-Object { $_ } | Select-Object -Unique) -join ';'
     }
 }
 catch {
