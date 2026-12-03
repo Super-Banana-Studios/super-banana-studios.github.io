@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# The starter - the first half of the setup line and of every superb-update run.
+# The starter - the first half of the setup line and of every banana run.
 #
 #   setup.sh <owner>/<repo> [--branch <branch>] [--path <directory>]
 #
@@ -19,11 +19,62 @@ branch=""
 checkout=""
 admin_notice_shown=no
 
-say() { printf '%s\n' "$*"; }
+# Run by the banana command (it sets BANANA_MODE) in a terminal, the starter prints no lines while
+# everything is in place: one line with a spinner says what it does now, and the first line that
+# needs the person - an install or a sign-in - takes its place. The setup line itself, run by
+# hand, keeps every line. The line is padded with spaces rather than cleared with an escape code:
+# the Windows console may show escape codes as text.
+quiet=""
+[ -n "${BANANA_MODE:-}" ] && [ -t 2 ] && quiet=1
+spinner_pid=""
+status_file=""
 
-step() { printf '\n==> %s\n' "$*"; }
+# The spinner line says this now. Starts the spinner when it is not turning.
+status() {
+	[ -n "$quiet" ] || return 0
+	[ -n "$status_file" ] || status_file=$(mktemp) || return 0
+	printf '%s' "$*" >"$status_file"
+	[ -z "$spinner_pid" ] || return 0
+	(
+		while :; do
+			for frame in '|' '/' '-' '\'; do
+				printf '\r%s %-70.70s' "$frame" "$(cat "$status_file" 2>/dev/null)" >&2
+				sleep 0.1
+			done
+		done
+	) &
+	spinner_pid=$!
+}
+
+# Killed and waited for in one group whose errors go nowhere: bash otherwise reports the killed
+# spinner as "Terminated" on the screen.
+spin_stop() {
+	[ -n "$spinner_pid" ] || return 0
+	{
+		kill "$spinner_pid"
+		wait "$spinner_pid"
+	} 2>/dev/null
+	spinner_pid=""
+	printf '\r%-72s\r' "" >&2
+}
+trap 'spin_stop; [ -z "$status_file" ] || rm -f "$status_file"' EXIT
+
+say() {
+	spin_stop
+	printf '%s\n' "$*"
+}
+
+step() {
+	spin_stop
+	printf '\n==> %s\n' "$*"
+}
+
+# A line that only says that something is in place: left out when quiet.
+routine() { [ -n "$quiet" ] || say "$@"; }
+routine_step() { if [ -n "$quiet" ]; then status "$@"; else step "$@"; fi; }
 
 fail() {
+	spin_stop
 	printf '\n%s\n%s\n' "$*" "$CONTACT" >&2
 	exit 1
 }
@@ -89,6 +140,8 @@ case "$repo" in
 	*) fail "\"$repo\" is not a repository name. It looks like owner/repository, for example my-org/my-project." ;;
 esac
 
+status "Checking this machine"
+
 kernel=$(uname -s)
 machine=$(uname -m)
 
@@ -121,11 +174,11 @@ case "$os" in
 esac
 
 case "$os" in
-	macos) say "Setting up $repo on macOS ($machine)." ;;
-	linux) say "Setting up $repo on Linux ($machine)." ;;
-	*) say "Setting up $repo on Windows ($machine)." ;;
+	macos) routine "Setting up $repo on macOS ($machine)." ;;
+	linux) routine "Setting up $repo on Linux ($machine)." ;;
+	*) routine "Setting up $repo on Windows ($machine)." ;;
 esac
-say "You need administrator rights on this machine and a GitHub account in the organization."
+routine "You need administrator rights on this machine and a GitHub account in the organization."
 
 if [ "$os" = macos ]; then
 	if [ ! -x /opt/homebrew/bin/brew ]; then
@@ -185,7 +238,7 @@ fi
 
 git lfs install >/dev/null || fail "git lfs install failed, so large files would not be downloaded."
 
-step "GitHub sign-in"
+routine_step "Checking the GitHub sign-in"
 # GH_TOKEN and GITHUB_TOKEN beat a stored sign-in at everything, and while either is set the
 # GitHub tool refuses to sign anyone in at all - "The value of the GITHUB_TOKEN environment
 # variable is being used for authentication". A machine with a stale one in its shell profile
@@ -205,17 +258,18 @@ if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; then
 	done
 fi
 if gh auth status --hostname github.com >/dev/null 2>&1; then
-	say "Already signed in as $(gh api user --jq .login 2>/dev/null)."
+	[ -n "$quiet" ] || say "Already signed in as $(gh api user --jq .login 2>/dev/null)."
 else
+	[ -z "$quiet" ] || step "GitHub sign-in"
 	say "The GitHub tool asks two things first: whether git may use this sign-in too - answer Y - and"
 	say "then shows a code and waits for Enter. Enter opens the browser: sign in with your GitHub"
 	say "account there, type the code, then come back here."
 	gh auth login --hostname github.com --web --git-protocol https ||
 		fail "The GitHub sign-in did not finish, so nothing further can be downloaded."
 fi
-gh auth setup-git --hostname github.com || fail "git could not be pointed at your GitHub sign-in."
+gh auth setup-git --hostname github.com >/dev/null 2>&1 || fail "git could not be pointed at your GitHub sign-in."
 
-step "Checking your access to $repo"
+routine_step "Checking access"
 gh repo view "$repo" --json name >/dev/null 2>&1
 access=$?
 if [ "$access" -ne 0 ]; then
@@ -225,8 +279,9 @@ if [ "$access" -ne 0 ]; then
 	who=$(gh api user --jq .login 2>/dev/null)
 	fail "Your GitHub account (${who:-unknown}) cannot see $repo, so it is either not there or not yours to read yet. You are probably not in the Super Banana dev team."
 fi
-say "You can read $repo."
+routine "You can read $repo."
 
+status "Downloading the setup script"
 script=$(mktemp) || fail "A temporary file could not be created."
 if ! gh api "repos/$repo/contents/tools/setup.sh" -H "Accept: application/vnd.github.raw" >"$script" 2>/dev/null; then
 	fail "$repo has no tools/setup.sh on its main branch, so there is nothing to run after this point."
@@ -237,5 +292,7 @@ set -- "$repo"
 [ -n "$branch" ] && set -- "$@" --branch "$branch"
 [ -n "$checkout" ] && set -- "$@" --path "$checkout"
 
-step "Handing over to the setup script of $repo"
+routine_step "Handing over to the setup script of $repo"
+spin_stop
+[ -z "$status_file" ] || rm -f "${status_file:?}"
 exec bash "$script" "$@"
