@@ -670,6 +670,15 @@ fail() {
 	exit 1
 }
 
+# True when what gh printed ($1) says that GitHub is down or limits requests, not that the account
+# cannot see the repository: an HTTP 5xx or 429 ("HTTP 503 (https://api.github.com/graphql)" from
+# gh repo view, "gh: HTTP 503" from gh api), a rate limit ("GraphQL: API rate limit exceeded for
+# user ID 1.", "gh: API rate limit exceeded ... (HTTP 403)", a secondary rate limit), or no
+# connection. src/lib/run.sh of Super-Banana-Studios/setup has the same function: keep both alike.
+github_down() {
+	printf '%s\n' "$1" | grep -Eiq 'HTTP (5[0-9][0-9]|429)|rate limit|error connecting to|timeout|connection (reset|refused)'
+}
+
 usage() {
 	printf '%s\n' \
 		"Usage: setup.sh <owner>/<repo> [--branch <branch>] [--path <directory>]" \
@@ -987,14 +996,33 @@ fi
 ui_run gh auth setup-git --hostname github.com >/dev/null 2>&1 || fail "git could not be pointed at your GitHub sign-in."
 
 github_login() { gh api user --jq .login >"$work/login"; }
+check_access() { gh repo view "$repo" --json name >/dev/null 2>"$work/access"; }
+
+# A GitHub outage or a rate limit is not a missing access: the person waits and runs it again.
+# $1 what gh printed, $2 what it was doing.
+stop_on_github_down() {
+	local again="the line"
+	github_down "$1" || return 0
+	[ -z "${BANANA_MODE:-}" ] ||
+		again="banana $(printf '%s' "$BANANA_MODE" | tr '[:upper:]' '[:lower:]')${BANANA_PROJECT:+ $BANANA_PROJECT}"
+	if [ -n "$ui_live" ]; then
+		log "STOPPED: GitHub did not answer $2"
+		accounts_row ""
+		ui_stop "GitHub is not answering" "Wait a few minutes, then run $again again."
+		exit 1
+	fi
+	fail "GitHub did not answer $2: it is down or busy for now ($(printf '%s\n' "$1" | head -n 1)). Run $again again in a few minutes."
+}
 
 step "Checking access"
-ui_run gh repo view "$repo" --json name >/dev/null 2>&1
+ui_run check_access
 access=$?
 if [ "$access" -ne 0 ]; then
 	if [ "$access" -eq 4 ]; then
 		fail "You are not signed in to GitHub, so your access to $repo cannot be checked. Run the line again."
 	fi
+	log "gh: $(cat "$work/access" 2>/dev/null)"
+	stop_on_github_down "$(cat "$work/access" 2>/dev/null)" "the check of your access to $repo"
 	ui_run github_login 2>/dev/null
 	who=$(cat "$work/login" 2>/dev/null)
 	if [ -n "$ui_live" ]; then
@@ -1008,12 +1036,14 @@ fi
 say "You can read $repo."
 
 download_setup_script() {
-	gh api "repos/$repo/contents/tools/setup.sh" -H "Accept: application/vnd.github.raw" >"$script"
+	gh api "repos/$repo/contents/tools/setup.sh" -H "Accept: application/vnd.github.raw" >"$script" 2>"$work/download"
 }
 
 log "==> Downloading the setup script"
 script=$(mktemp) || fail "A temporary file could not be created."
-if ! ui_run download_setup_script 2>/dev/null; then
+if ! ui_run download_setup_script; then
+	log "gh: $(cat "$work/download" 2>/dev/null)"
+	stop_on_github_down "$(cat "$work/download" 2>/dev/null)" "the download of tools/setup.sh from $repo"
 	fail "$repo has no tools/setup.sh on its main branch, so there is nothing to run after this point."
 fi
 [ -s "$script" ] || fail "tools/setup.sh came back empty from $repo."
