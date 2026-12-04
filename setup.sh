@@ -575,7 +575,7 @@ ui_begin() {
 	name=${name%.git}
 	case "${1:-}" in
 		first) ui_head="setting up this computer for the studio" ;;
-		update) ui_head="freshening up your apps and games" ;;
+		update) ui_head="freshening up your apps and projects" ;;
 		get) ui_head="lining up the studio projects you can get" ;;
 		open) ui_head="lining up the projects you can open in Unity" ;;
 		*) ui_head="showing off its tricks" ;;
@@ -954,12 +954,12 @@ if [ -n "$ui_live" ]; then
 	[ -n "${BANANA_MODE:-}" ] || head_mode=first
 	ui_begin "$head_mode" "${BANANA_OPENING:-$project}"
 	if [ "$mode" = get ] && [ -z "$project" ]; then
-		first_phase=Games
-		ui_phases Games
+		first_phase=Projects
+		ui_phases Projects
 	elif [ "$mode" = get ]; then
 		ui_phases Apps Sign-in Download AI Editors
 	else
-		ui_phases Apps Sign-in Games AI Editors
+		ui_phases Apps Sign-in Projects AI Editors
 	fi
 	ui_phase "$first_phase" checking
 fi
