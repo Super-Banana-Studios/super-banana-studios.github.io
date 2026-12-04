@@ -102,7 +102,7 @@ ui_init() {
 	ui_label_w=8 ui_bar_w=20 ui_slow=10
 	ui_spaces="                                        "
 	ui_col5="     " ui_col15="               "
-	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_hook="" ui_partial=""
+	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_hook="" ui_partial="" ui_reading=""
 	ui_head="" ui_foot="" ui_foot_tail="" ui_foot_colour="" ui_foot_notes=""
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
 	ui_cur=0 ui_bar="" ui_n=0 ui_total=0 ui_item="" ui_shown=0 ui_since=$SECONDS
@@ -555,7 +555,9 @@ ui_run() {
 	pid=$!
 	ui_job=$pid
 	set +m
+	ui_reading=1
 	ui_watch "$pid"
+	ui_reading=""
 	wait "$pid"
 	rc=$?
 	ui_job=""
@@ -572,10 +574,17 @@ ui_run() {
 # asking about a host key, sudo asking for a password): that job is ended rather than left to hang
 # the run. Not on Windows, where ps cannot tell.
 ui_watch() {
+	local polls=0
 	while kill -0 "$1" 2>/dev/null; do
-		[ -z "$ui_progress" ] || ui_read_progress
+		[ -z "$ui_reading" ] || ui_read_progress
 		[ -z "$ui_hook" ] || "$ui_hook"
 		ui_draw
+		if [ "$polls" -lt 3 ]; then
+			polls=$((polls + 1))
+			LC_ALL=C sleep 0.02
+			continue
+		fi
+		polls=4
 		LC_ALL=C sleep 0.08
 		ui_tick=$((ui_tick + 1))
 		if [ -n "$ui_job" ] && [ $((ui_tick % 25)) -eq 0 ]; then
