@@ -1533,14 +1533,21 @@ ui_watch() {
 # it was, and the rows go on. With the output in a file or a pipe: the lines of what to do, then
 # the tool, on the terminal (/dev/tty), as sudo, git and ssh ask there; the file gets neither, and
 # gh, which asks only when its output is a terminal, still asks. With no terminal at all (CI, cron)
-# nobody could answer, so the run stops at once instead of waiting.
+# nobody could answer, so the run stops at once instead of waiting. A tool that asks on the desktop
+# ($1 "desktop", the Windows approval prompt) needs no terminal: with none it runs as ui_run does.
 ui_prompt() {
-	local rc full="" rule="" k=0
-	[ "$1" != full ] || {
-		full=1
-		shift
-	}
+	local rc full="" desktop="" rule="" k=0
+	case "$1" in
+		full) full=1 && shift ;;
+		desktop) desktop=1 && shift ;;
+	esac
 	[ -n "$ui_live" ] || {
+		if ! { : </dev/tty; } 2>/dev/null && [ -n "$desktop" ]; then
+			ui_run "$@" </dev/null
+			rc=$?
+			ui_p_notes[ui_cur]=""
+			return "$rc"
+		fi
 		if ! { : </dev/tty; } 2>/dev/null; then
 			printf 'STOPPED: %s needs a terminal to ask in, and this run has none.\n' "$1" >>"$ui_log"
 			ui_p_notes[ui_cur]=""
