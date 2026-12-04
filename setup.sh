@@ -114,7 +114,7 @@ ui_init() {
 		ui_w=1000 ui_h=1000
 		ui_widths
 	fi
-	trap 'ui_resized=1' WINCH
+	[ -z "$ui_live" ] || trap 'ui_resized=1' WINCH
 }
 
 ui_cols() {
@@ -551,7 +551,8 @@ ui_run() {
 		exec 9<"$ui_progress"
 	fi
 	set -m
-	BANANA_PROGRESS=$ui_progress GIT_TERMINAL_PROMPT=0 "$@" >>"$ui_log" 2>&1 </dev/null 7>&- 8<&- 9<&- &
+	BANANA_PROGRESS=$ui_progress GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes" \
+		"$@" >>"$ui_log" 2>&1 </dev/null 7>&- 8<&- 9<&- &
 	pid=$!
 	ui_job=$pid
 	set +m
