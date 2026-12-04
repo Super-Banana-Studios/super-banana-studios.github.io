@@ -1167,14 +1167,14 @@ ui_build() {
 # the notes, and on a stop the log line last. When they need more than 4 lines, the notes are cut
 # first and the last line says where the rest is.
 ui_foot_rows() {
-	local all="" i=0 acts notes log=() keep text_w=$ui_text_w one kind rest
+	local all="" i=0 acts notes log keep text_w=$ui_text_w one kind rest
 	while [ "$i" -lt "${#ui_p_notes[@]}" ]; do
 		all="$all${ui_p_notes[i]}"
 		i=$((i + 1))
 	done
 	all="$all$ui_foot_notes"
 	ui_text_w=$ui_foot_w
-	keep=("${ui_rows[@]}")
+	keep=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=()
 	rest=$all
 	while [ -n "$rest" ]; do
@@ -1182,7 +1182,7 @@ ui_foot_rows() {
 		kind=${one%%|*}
 		[ "$kind" != act ] || ui_wrap "${one#*|}" "" "$c_bold"
 	done
-	acts=("${ui_rows[@]}")
+	acts=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=()
 	rest=$all
 	while [ -n "$rest" ]; do
@@ -1193,22 +1193,22 @@ ui_foot_rows() {
 			quiet) ui_wrap "${one#*|}" "" "$c_dim" ;;
 		esac
 	done
-	notes=("${ui_rows[@]}")
+	notes=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=()
 	case "$ui_foot" in Stopped*) ui_wrap "$ui_help." "" "$c_dim" ;; esac
-	log=("${ui_rows[@]}")
+	log=(${ui_rows[@]+"${ui_rows[@]}"})
 	if [ $((${#acts[@]} + ${#notes[@]} + ${#log[@]})) -le 4 ]; then
-		ui_foot_lines=("${acts[@]}" "${notes[@]}" "${log[@]}")
+		ui_foot_lines=(${acts[@]+"${acts[@]}"} ${notes[@]+"${notes[@]}"} ${log[@]+"${log[@]}"})
 	else
 		ui_rows=()
 		ui_wrap "More in ${ui_help##* }." "" "$c_dim"
 		i=$((3 - ${#acts[@]} - ${#log[@]}))
 		[ "$i" -ge 0 ] || i=0
-		ui_foot_lines=("${acts[@]}" "${notes[@]:0:i}" "${log[@]}")
-		[ -n "${log[*]}" ] || ui_foot_lines+=("${ui_rows[@]}")
+		ui_foot_lines=(${acts[@]+"${acts[@]}"} ${notes[@]+"${notes[@]:0:i}"} ${log[@]+"${log[@]}"})
+		[ "${#log[@]}" -gt 0 ] || ui_foot_lines+=(${ui_rows[@]+"${ui_rows[@]}"})
 	fi
 	ui_text_w=$text_w
-	ui_rows=("${keep[@]}")
+	ui_rows=(${keep[@]+"${keep[@]}"})
 }
 
 # One frame is one string written with one printf: up over the lines drawn last time; each row
