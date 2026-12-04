@@ -724,6 +724,10 @@ ui_init() {
 		fi
 	fi
 	g_dot=· g_cut=…
+	# read -t takes its fraction with the decimal point of the locale. Set once here: a read with
+	# LC_ALL=C before it would leave a signal trap that runs during the read drawing in the C
+	# locale, where · counts as two cells.
+	LC_NUMERIC=C
 	[ "${#ui_probe}" -eq 1 ] || g_dot=- g_cut='~'
 
 	if [ -n "$ui_unicode" ]; then
@@ -975,7 +979,7 @@ ui_nap() {
 		fi
 	fi
 	if [ "$ui_nap_fd" = 6 ]; then
-		LC_ALL=C read -r -t "${1:-0.05}" -u 6 _ 2>/dev/null
+		read -r -t "${1:-0.05}" -u 6 _ 2>/dev/null
 	else
 		LC_ALL=C sleep "${1:-0.05}"
 	fi
