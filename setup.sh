@@ -820,7 +820,7 @@ ui_restore() {
 	ui_keys_on
 	[ -n "$ui_live" ] || return 0
 	if [ -n "$ui_alt" ]; then
-		printf '%s' "${ESC}[?1049l" >&7
+		printf '%s' "${ESC}[r${ESC}[?1049l" >&7
 		ui_alt="" ui_drawn=$ui_kept
 	fi
 	printf '%s' "${ESC}[0m${ESC}[?7h${ESC}[?25h" >&7
@@ -1183,6 +1183,7 @@ ui_foot_rows() {
 		[ "$kind" != act ] || ui_wrap "${one#*|}" "" "$c_bold"
 	done
 	acts=(${ui_rows[@]+"${ui_rows[@]}"})
+	ui_foot_acts=${#acts[@]}
 	ui_rows=()
 	rest=$all
 	while [ -n "$rest" ]; do
@@ -1459,10 +1460,18 @@ ui_watch() {
 }
 
 # Runs a tool that talks to the person (a sign-in, a password) in the foreground, in the
-# alternate screen: the block at the top, what to do under the current row, the tool's own prompt
-# under them. Afterwards the screen comes back as it was, and the rows go on.
+# alternate screen, the banana still. Region, the default: the window at the top, what to do on
+# the first lines of the footer, and under them to the bottom of the screen a scroll region for
+# the tool's lines. Full ($1 "full"), for a tool that redraws its own screen like an Ink app, which
+# a short scroll region breaks: what to do on line 1, a rule under it, and the rest of the screen
+# to the tool. A resize while the tool runs is drawn after it. Afterwards the screen comes back as
+# it was, and the rows go on.
 ui_prompt() {
-	local rc
+	local rc full="" rule="" k=0
+	[ "$1" != full ] || {
+		full=1
+		shift
+	}
 	[ -n "$ui_live" ] || {
 		"$@"
 		return
@@ -1472,13 +1481,24 @@ ui_prompt() {
 	ui_alt=1
 	printf '%s' "${ESC}[?1049h${ESC}[H${ESC}[2J" >&7
 	ui_drawn=0
-	ui_draw
+	if [ -n "$full" ]; then
+		[ -z "$ui_resized" ] || { ui_resized=""; ui_cols; }
+		ui_build
+		while [ "$k" -lt $((ui_w - 1)) ]; do rule="$rule$g_line" k=$((k + 1)); done
+		ui_rows=(${ui_foot_lines[@]+"${ui_foot_lines[@]:0:ui_foot_acts}"} "$c_dim$rule$c_rst")
+		ui_render
+	else
+		ui_draw
+		k=$((16 + ui_foot_acts))
+		[ "$ui_foot_acts" -gt 0 ] || k=17
+		printf '%s' "${ESC}[$k;${ui_h}r${ESC}[$k;1H${ESC}[J" >&7
+	fi
 	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
 	ui_keys_on
 	"$@" </dev/tty >&7 2>&7
 	rc=$?
 	ui_keys_off
-	printf '%s' "${ESC}[?1049l${ESC}[?25l${ESC}[?7l" >&7
+	printf '%s' "${ESC}[r${ESC}[?1049l${ESC}[?25l${ESC}[?7l" >&7
 	ui_alt=""
 	ui_drawn=$ui_kept
 	ui_p_state[ui_cur]=busy ui_p_notes[ui_cur]=""
@@ -1732,7 +1752,7 @@ if [ "$os" = macos ]; then
 		step "Installing Homebrew, which also installs Apple's command line tools (they carry git)"
 		if [ -n "$ui_live" ]; then
 			ui_doing "installing Homebrew"
-			ui_act "Homebrew installs first. Press Enter when it asks, and type the password you use to unlock this Mac. It stays hidden while you type."
+			ui_act "? Press Enter when Homebrew asks, then type the password that unlocks this Mac."
 		fi
 		ui_prompt install_homebrew ||
 			fail "Homebrew did not install, so git, git-lfs and gh cannot be installed either."
@@ -1759,7 +1779,7 @@ ask_password() {
 	[ -n "$ui_live" ] || return 0
 	sudo -n true 2>/dev/null && return 0
 	ui_doing "asking for your password"
-	ui_act "Type the password you use to unlock this computer. It stays hidden while you type."
+	ui_act "? Type the password you use to unlock this computer. It stays hidden."
 	ui_prompt sudo -v ||
 		fail "The password was not accepted. Run banana again and type the password you use to unlock this computer."
 	ui_doing checking
@@ -1877,7 +1897,7 @@ else
 	say "GitHub account there, paste the code, then come back here."
 	if [ -n "$ui_live" ]; then
 		accounts_row "your GitHub account"
-		ui_act "Press Enter, then sign in to GitHub in your browser and type this code:"
+		ui_act "? Press Enter, then sign in to GitHub in your browser and type this code:"
 	fi
 	# --expiring=false keeps the default token and hides gh's tip about --expiring above the code.
 	ui_prompt gh auth login --hostname github.com --web --git-protocol https --expiring=false ||
