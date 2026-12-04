@@ -690,11 +690,12 @@ bn_line() {
 ESC=$'\033' CR=$'\r' NL=$'\n'
 ui_live=""
 
-# $1: the log path as the person reads it, for the footer of a stop; $2: a file for the progress
-# channel of the jobs. Opens fd 7 on what stdout is now: the block is drawn there, whatever the
-# script's own output points at later.
+# $1: the log path as the person reads it, for the footer of a stop (none: a stop has no log line);
+# $2: a file for the progress channel of the jobs. Opens fd 7 on what stdout is now: the window is
+# drawn there, whatever the script's own output points at later.
 ui_init() {
-	ui_help="If you ask for help, send ${1:-the log}"
+	ui_help=""
+	[ -z "${1:-}" ] || ui_help="If you ask for help, send $1"
 	ui_progress=${2:-}
 	ui_live="" ui_color="" ui_unicode=1
 	if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then ui_live=1; fi
@@ -723,6 +724,10 @@ ui_init() {
 		fi
 	fi
 	g_dot=· g_cut=…
+	# read -t takes its fraction with the decimal point of the locale. Set once here: a read with
+	# LC_ALL=C before it would leave a signal trap that runs during the read drawing in the C
+	# locale, where · counts as two cells.
+	LC_NUMERIC=C
 	[ "${#ui_probe}" -eq 1 ] || g_dot=- g_cut='~'
 
 	if [ -n "$ui_unicode" ]; then
@@ -734,7 +739,7 @@ ui_init() {
 		g_ok=v g_bad=x g_wait=- g_full='=' g_empty='-'
 		g_tl=+ g_tr=+ g_bl=+ g_br=+ g_ml=+ g_mr=+ g_side='|' g_line=-
 	fi
-	g_warn=! g_ask=? g_arrow=→
+	g_warn=! g_ask=?
 
 	c_acc="" c_look="" c_ok="" c_bad="" c_dim="" c_bold="" c_rst=""
 	[ -z "$ui_live" ] || [ -n "${NO_COLOR:-}" ] || ui_colours
@@ -742,14 +747,13 @@ ui_init() {
 	if [ -n "$c_rst" ] && [ -n "$ui_unicode" ] && [ "$ui_depth" -ge 256 ] && [ -n "${bn_frames:-}" ]; then ui_art_ok=1; fi
 
 	# The grid inside the text of the window: the glyph of a row at column 0, its label at 2, its
-	# detail at 12; notes and lines under the rows at 2. The bar has 12 cells.
+	# detail at 12. The bar has 12 cells.
 	ui_label_w=8 ui_bar_w=12 ui_slow=10
 	ui_spaces="                                        "
-	ui_col_text="" ui_col_note="  "
-	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_hook="" ui_partial="" ui_reading=""
+	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_small="" ui_hook="" ui_partial="" ui_reading=""
 	ui_tty=""
 	ui_pose=0 ui_speed=0 ui_busy=0 ui_down="" ui_nap_fd="" ui_t0=$SECONDS ui_foot_lines=()
-	ui_head="" ui_foot="" ui_foot_tail="" ui_foot_colour="" ui_foot_notes=""
+	ui_head="" ui_foot="" ui_foot_notes="" ui_body=()
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
 	ui_cur=0 ui_bar="" ui_n=0 ui_total=0 ui_item="" ui_shown=0 ui_since=$SECONDS
 	if [ -n "$ui_live" ]; then
@@ -802,10 +806,10 @@ ui_cols() {
 # The window: the frame takes the whole width (drawn with the line wrap off, ESC[?7l), inside it a
 # space on each side. The banana box (36 columns, 4 columns of air after it) is there only when the
 # text beside it keeps 36 columns or more: from 80 columns on. With no terminal rows end before
-# column 80 and notes before column 72.
+# column 80, and each paragraph of the footer is one line.
 ui_widths() {
 	if [ -z "$ui_live" ]; then
-		ui_row_w=79 ui_text_w=72 ui_foot_w=72 ui_box=""
+		ui_row_w=79 ui_text_w=9999 ui_foot_w=9999 ui_box=""
 		return 0
 	fi
 	ui_inner=$((ui_w - 4))
@@ -880,7 +884,7 @@ ui_abort() {
 		busy | ask) ui_p_state[ui_cur]=bad ui_p_detail[ui_cur]="stopped" ui_p_notes[ui_cur]="" ui_bar="" ;;
 	esac
 	ui_clock $((SECONDS - ui_t0))
-	ui_foot="Stopped after $ui_time" ui_foot_tail="" ui_foot_colour=$c_dim
+	ui_foot="Stopped after $ui_time"
 	ui_down=1 ui_speed=0
 	ui_draw
 }
@@ -975,7 +979,7 @@ ui_nap() {
 		fi
 	fi
 	if [ "$ui_nap_fd" = 6 ]; then
-		LC_ALL=C read -r -t "${1:-0.05}" -u 6 _ 2>/dev/null
+		read -r -t "${1:-0.05}" -u 6 _ 2>/dev/null
 	else
 		LC_ALL=C sleep "${1:-0.05}"
 	fi
@@ -1087,47 +1091,29 @@ ui_row() {
 	fi
 }
 
-# Word-wraps one line of text: $1 the text, $2 the prefix of every line (the column the text
-# starts in), $3 its colour. A first word "->" hangs the arrow two columns left of the text, so
-# every line of text starts in the column of the prefix.
+# Word-wraps one paragraph of the footer into ui_rows: $1 the text, $2 its colour. A word longer
+# than the line (a long log path) is cut at the edge of the window.
 ui_wrap() {
-	local text=$1 pfx=$2 colour=$3 line="" word room arrow="" globbing=1 IFS=' '
+	local text=$1 colour=$2 line="" word globbing=1 IFS=' '
 	case "$-" in *f*) globbing="" ;; esac
 	set -f
-	room=$((ui_text_w - ${#pfx}))
-	[ "$room" -ge 1 ] || room=1
 	for word in $text; do
-		if [ "$word" = "->" ] && [ -z "$line" ] && [ -z "$arrow" ]; then
-			arrow=1
-			continue
-		fi
 		if [ -z "$line" ]; then
 			line=$word
-		elif [ $((${#line} + 1 + ${#word})) -le "$room" ]; then
+		elif [ $((${#line} + 1 + ${#word})) -le "$ui_text_w" ]; then
 			line="$line $word"
 		else
-			ui_wrap_emit
-			[ -z "$arrow" ] || arrow=cont
+			ui_rows+=("$colour${line:0:ui_text_w}$c_rst")
 			line=$word
 		fi
 	done
 	[ -z "$globbing" ] || set +f
-	[ -z "$line" ] || ui_wrap_emit
+	[ -z "$line" ] || ui_rows+=("$colour${line:0:ui_text_w}$c_rst")
 }
 
-# A word longer than the room (a long log path) may run to the edge of the window, not further.
-ui_wrap_emit() {
-	local cut=$((ui_text_w - ${#pfx}))
-	[ "$cut" -ge 1 ] || cut=1
-	if [ "$arrow" = 1 ]; then
-		ui_rows+=("${pfx%  }$c_look$g_arrow$c_rst $colour${line:0:cut}$c_rst")
-	else
-		ui_rows+=("$pfx$colour${line:0:cut}$c_rst")
-	fi
-}
-
-# The text of the window: what the run does, an empty line, the rows, an empty line, the end
-# line; the notes and acts go to the footer. Then the window around them.
+# The text column: what the run does, an empty line, the rows, the lines of a screen with no rows
+# (ui_body, the usage), an empty line and the end line. In a terminal, the footer and the window
+# around them follow.
 ui_build() {
 	local i=0
 	ui_rows=()
@@ -1138,6 +1124,7 @@ ui_build() {
 		ui_rows+=("$ui_line")
 		i=$((i + 1))
 	done
+	ui_rows+=(${ui_body[@]+"${ui_body[@]}"})
 	if [ -n "$ui_foot" ]; then
 		ui_line="" ui_room=$ui_row_w
 		case "$ui_foot" in
@@ -1146,15 +1133,19 @@ ui_build() {
 		esac
 		ui_rows+=("" "$ui_line")
 	fi
+	[ -n "$ui_live" ] || return 0
 	ui_foot_rows
 	ui_window
 }
 
-# The footer: 4 lines at the full width, as paragraphs. First what the person must do (bold), then
-# the notes, and on a stop the log line last. When they need more than 4 lines, the notes are cut
-# first and the last line says where the rest is.
+# The footer: 4 lines at the full width, in ui_foot_lines. Its paragraphs, in this order: what the
+# person must do (act, bold); the notes (note, quiet dim), where notes of one kind about many
+# things (group|<what>|<name>) are one paragraph, "<what>: <name>, <name>."; text quoted from a
+# tool (quote, dim); on a stop the log line. When they need more than 4 lines, the quoted text is
+# cut first, then the notes; the log line of a stop always stays, and with no stop the last line
+# says where the rest is.
 ui_foot_rows() {
-	local all="" i=0 acts notes log keep text_w=$ui_text_w one kind rest
+	local all="" i=0 acts notes quotes log keep text_w=$ui_text_w one kind rest seen="" what names more room cut
 	while [ "$i" -lt "${#ui_p_notes[@]}" ]; do
 		all="$all${ui_p_notes[i]}"
 		i=$((i + 1))
@@ -1162,39 +1153,61 @@ ui_foot_rows() {
 	all="$all$ui_foot_notes"
 	ui_text_w=$ui_foot_w
 	keep=(${ui_rows[@]+"${ui_rows[@]}"})
+	acts=() notes=() quotes=() log=()
 	ui_rows=()
 	rest=$all
 	while [ -n "$rest" ]; do
 		one=${rest%%"$NL"*} rest=${rest#*"$NL"}
-		kind=${one%%|*}
-		[ "$kind" != act ] || ui_wrap "${one#*|}" "" "$c_bold"
+		[ "${one%%|*}" != act ] || ui_wrap "${one#*|}" "$c_bold"
 	done
 	acts=(${ui_rows[@]+"${ui_rows[@]}"})
-	ui_foot_acts=${#acts[@]}
 	ui_rows=()
 	rest=$all
 	while [ -n "$rest" ]; do
 		one=${rest%%"$NL"*} rest=${rest#*"$NL"}
-		kind=${one%%|*}
+		kind=${one%%|*} one=${one#*|}
 		case "$kind" in
-			note) ui_wrap "${one#*|}" "" "" ;;
-			quiet) ui_wrap "${one#*|}" "" "$c_dim" ;;
+			note) ui_wrap "$one" "" ;;
+			quiet) ui_wrap "$one" "$c_dim" ;;
+			group)
+				what=${one%%|*}
+				case "$NL$seen" in *"$NL$what$NL"*) continue ;; esac
+				seen="$seen$what$NL"
+				names="" more=$all
+				while [ -n "$more" ]; do
+					one=${more%%"$NL"*} more=${more#*"$NL"}
+					case "$one" in "group|$what|"*) names="${names:+$names, }${one##*|}" ;; esac
+				done
+				ui_wrap "$what: $names." ""
+				;;
 		esac
 	done
 	notes=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=()
-	case "$ui_foot" in Stopped*) ui_wrap "$ui_help." "" "$c_dim" ;; esac
+	rest=$all
+	while [ -n "$rest" ]; do
+		one=${rest%%"$NL"*} rest=${rest#*"$NL"}
+		[ "${one%%|*}" != quote ] || ui_wrap "${one#*|}" "$c_dim"
+	done
+	quotes=(${ui_rows[@]+"${ui_rows[@]}"})
+	ui_rows=()
+	case "$ui_foot" in Stopped*) [ -z "$ui_help" ] || ui_wrap "$ui_help." "$c_dim" ;; esac
 	log=(${ui_rows[@]+"${ui_rows[@]}"})
-	if [ $((${#acts[@]} + ${#notes[@]} + ${#log[@]})) -le 4 ]; then
-		ui_foot_lines=(${acts[@]+"${acts[@]}"} ${notes[@]+"${notes[@]}"} ${log[@]+"${log[@]}"})
+	ui_rows=()
+	[ -z "$ui_help" ] || ui_wrap "More in ${ui_help##* }." "$c_dim"
+	cut=(${ui_rows[@]+"${ui_rows[@]}"})
+	ui_rows=(${notes[@]+"${notes[@]}"} ${quotes[@]+"${quotes[@]}"})
+	room=$((4 - ${#log[@]}))
+	ui_foot_lines=(${acts[@]+"${acts[@]:0:room}"})
+	room=$((room - ${#ui_foot_lines[@]}))
+	ui_foot_acts=${#ui_foot_lines[@]}
+	if [ "${#ui_rows[@]}" -gt "$room" ] && [ "${#log[@]}" -eq 0 ] && [ "${#cut[@]}" -gt 0 ] && [ "$room" -gt "${#cut[@]}" ]; then
+		room=$((room - ${#cut[@]}))
+		ui_foot_lines+=(${ui_rows[@]+"${ui_rows[@]:0:room}"} "${cut[@]}")
 	else
-		ui_rows=()
-		ui_wrap "More in ${ui_help##* }." "" "$c_dim"
-		i=$((3 - ${#acts[@]} - ${#log[@]}))
-		[ "$i" -ge 0 ] || i=0
-		ui_foot_lines=(${acts[@]+"${acts[@]}"} ${notes[@]+"${notes[@]:0:i}"} ${log[@]+"${log[@]}"})
-		[ "${#log[@]}" -gt 0 ] || ui_foot_lines+=(${ui_rows[@]+"${ui_rows[@]}"})
+		ui_foot_lines+=(${ui_rows[@]+"${ui_rows[@]:0:room}"})
 	fi
+	ui_foot_lines+=(${log[@]+"${log[@]}"})
 	ui_text_w=$text_w
 	ui_rows=(${keep[@]+"${keep[@]}"})
 }
@@ -1224,15 +1237,28 @@ ui_render() {
 }
 
 # A resize re-wraps the lines already on the screen, so going up by the count of lines drawn
-# misses: the window starts again at the top of a clean screen.
-ui_draw() {
-	[ -n "$ui_live" ] || return 0
+# misses: the window starts again at the top of a clean screen. In a terminal made smaller than
+# 40 x 21 the screen holds one line instead (two under 42 columns), until it grows. False while it
+# is too small.
+ui_resize() {
+	local sep
 	if [ -n "$ui_resized" ]; then
-		ui_resized=""
+		ui_resized="" ui_small="" ui_drawn=0
 		ui_cols
 		[ -n "$ui_alt" ] || printf '%s' "${ESC}[H${ESC}[2J" >&7
-		ui_drawn=0
+		if [ "$ui_w" -lt 40 ] || [ "$ui_h" -lt 21 ]; then
+			ui_small=1
+			sep=" "
+			[ "$ui_w" -ge 42 ] || sep=$CR$NL
+			printf '%s' "make the terminal bigger:${sep}40 x 21 at least" >&7
+		fi
 	fi
+	[ -z "$ui_small" ]
+}
+
+ui_draw() {
+	[ -n "$ui_live" ] || return 0
+	ui_resize || return 0
 	ui_build
 	ui_render
 }
@@ -1265,7 +1291,7 @@ ui_begin() {
 	fi
 	ui_pose=0 ui_speed=0 ui_busy=0 ui_down="" ui_t0=$SECONDS ui_foot_lines=()
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
-	ui_rows=() ui_foot="" ui_foot_tail="" ui_foot_notes="" ui_cur=0 ui_bar=""
+	ui_rows=() ui_body=() ui_foot="" ui_foot_notes="" ui_cur=0 ui_bar=""
 	ui_drawn=0
 	case "${BANANA_DRAWN:-}" in
 		'' | *[!0-9]*) ;;
@@ -1320,6 +1346,8 @@ ui_percent() {
 }
 ui_act() { ui_p_notes[ui_cur]="${ui_p_notes[ui_cur]}act|$*$NL"; ui_draw; }
 
+ui_quote() { ui_p_notes[ui_cur]="${ui_p_notes[ui_cur]}quote|$*$NL"; ui_draw; }
+
 # Ends the current phase: ok, warn or bad, with its result in a few words.
 ui_end() {
 	ui_bar=""
@@ -1327,12 +1355,10 @@ ui_end() {
 	ui_draw
 }
 
-# The last lines: "Done in m:ss" or "Stopped", then a tail after a dot: the log path (dim) or,
-# with a third argument "act", words to read (not dim). Lines to act on (ui_foot_act) and plain
-# lines (ui_foot_note) go right under it.
+# The end line: "Done in m:ss", "Stopped after m:ss" or "Not started". Lines to act on
+# (ui_foot_act) and plain lines (ui_foot_note) go into the footer.
 ui_finish() {
-	ui_foot=$1 ui_foot_tail=${2:-} ui_foot_colour=$c_dim
-	[ "${3:-}" != act ] || ui_foot_colour=""
+	ui_foot=$1
 	[ -n "$ui_live" ] || return 0
 	if [ "${1%% *}" = Stopped ]; then ui_down=1 ui_speed=0; else ui_land; fi
 	ui_draw
@@ -1340,9 +1366,11 @@ ui_finish() {
 }
 
 
-# A stop: the phase gets ×, its detail, one sentence on what to do, and the run ends.
+# A stop: the phase gets ×, $1 its detail, $2 what to do, $3 text quoted from a tool, and the
+# run ends.
 ui_stop() {
 	ui_act "$2"
+	[ -z "${3:-}" ] || ui_quote "$3"
 	ui_end bad "$1"
 	ui_clock $((SECONDS - ui_t0))
 	ui_finish "Stopped after $ui_time"
@@ -1631,6 +1659,10 @@ starter_cleanup() {
 	[ -z "$work" ] || rm -rf "${work:?}"
 	[ -z "$script" ] || rm -f "${script:?}"
 }
+# When the command started, so that "Done in" and "Stopped after" of tools/setup.sh count from
+# there: the banana command sets it, and the setup line run by hand starts here.
+BANANA_STARTED=${BANANA_STARTED:-$(date +%s)}
+export BANANA_STARTED
 ui_init "$log_shown" "$work/progress"
 ui_log=$log_file
 ui_atexit=starter_cleanup
@@ -1654,8 +1686,8 @@ log "----- the starter started on $kernel $machine: setup.sh $repo${branch:+ --b
 
 # The rows of the mode banana runs in: BANANA_MODE and BANANA_PROJECT come from the banana command,
 # and the setup line itself sets neither, which is an update whose header says that it sets this
-# computer up. banana open names in BANANA_OPENING the project it opens after an update. banana get
-# with no project shows the list of projects, which has one row.
+# computer up. banana open names in BANANA_OPENING the project it opens after an update, which adds
+# a Unity row. banana get with no project shows the list of projects, which has one row.
 first_phase=Apps
 first_since=0
 if [ -n "$ui_live" ]; then
@@ -1670,7 +1702,7 @@ if [ -n "$ui_live" ]; then
 	elif [ "$mode" = get ]; then
 		ui_phases Apps Sign-in Download AI Editors
 	else
-		ui_phases Apps Sign-in Projects AI Editors
+		ui_phases Apps Sign-in Projects AI Editors ${BANANA_OPENING:+Unity}
 	fi
 	ui_phase "$first_phase" checking
 fi
