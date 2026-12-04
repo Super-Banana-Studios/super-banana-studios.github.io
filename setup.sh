@@ -23,7 +23,6 @@ POWERSHELL_LINE='& ([scriptblock]::Create((irm https://super-banana-studios.gith
 repo=""
 branch=""
 checkout=""
-admin_notice_shown=no
 work=""
 script=""
 unset BANANA_TOKEN_IGNORED
@@ -682,11 +681,13 @@ bn_line() {
 # fewer than 256 colours there is no banana, only the text in the frame. The rules are in the map
 # "banana draws the banana window" (Super-Banana-Studios/claude-plugins#112). The starter
 # (super-banana-studios.github.io, setup.sh) draws the window first and carries a copy of these
-# functions: each file is downloaded alone. With no terminal (a file, a pipe) they draw nothing.
+# functions: each file is downloaded alone. With no terminal (a file, a pipe) the window is plain
+# lines (ui_plain).
 # Bash 3.2: no ${x,,}, declare -A, mapfile, negative indexes, local -, or read -t with fractions.
 
 ESC=$'\033' CR=$'\r' NL=$'\n'
 ui_live=""
+ui_p_label=()
 
 # $1: the log path as the person reads it, for the footer of a stop (none: a stop has no log line);
 # $2: a file for the progress channel of the jobs. Opens fd 7 on what stdout is now: the window is
@@ -749,7 +750,7 @@ ui_init() {
 	ui_label_w=8 ui_bar_w=12 ui_slow=10
 	ui_spaces="                                        "
 	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_small="" ui_hook="" ui_partial="" ui_reading=""
-	ui_tty=""
+	ui_tty="" ui_said=0
 	ui_pose=0 ui_speed=0 ui_busy=0 ui_down="" ui_nap_fd="" ui_t0=$SECONDS ui_foot_lines=()
 	ui_head="" ui_foot="" ui_foot_notes="" ui_body=()
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
@@ -876,15 +877,13 @@ ui_cleanup() {
 # row shows × and "stopped", and the footer says where the record is.
 ui_abort() {
 	ui_stop_job
-	[ -n "$ui_live" ] && [ "${#ui_p_label[@]}" -gt 0 ] && [ -z "$ui_foot" ] || return 0
+	[ "${#ui_p_label[@]}" -gt 0 ] && [ -z "$ui_foot" ] || return 0
 	[ -z "$ui_alt" ] || ui_restore
 	case "${ui_p_state[ui_cur]}" in
 		busy | ask) ui_p_state[ui_cur]=bad ui_p_detail[ui_cur]="stopped" ui_p_notes[ui_cur]="" ui_bar="" ;;
 	esac
 	ui_clock $((SECONDS - ui_t0))
-	ui_foot="Stopped after $ui_time"
-	ui_down=1 ui_speed=0
-	ui_draw
+	ui_finish "Stopped after $ui_time"
 }
 
 ui_interrupt() {
@@ -1110,8 +1109,7 @@ ui_wrap() {
 }
 
 # The text column: what the run does, an empty line, the rows, the lines of a screen with no rows
-# (ui_body, the usage), an empty line and the end line. In a terminal, the footer and the window
-# around them follow.
+# (ui_body, the usage), an empty line and the end line; then the footer and the window around them.
 ui_build() {
 	local i=0
 	ui_rows=()
@@ -1134,7 +1132,6 @@ ui_build() {
 		esac
 		ui_rows+=("" "$ui_line")
 	fi
-	[ -n "$ui_live" ] || return 0
 	ui_foot_rows
 	ui_window
 }
@@ -1267,7 +1264,10 @@ ui_resize() {
 }
 
 ui_draw() {
-	[ -n "$ui_live" ] || return 0
+	[ -n "$ui_live" ] || {
+		ui_plain
+		return 0
+	}
 	ui_resize || return 0
 	ui_build
 	ui_render
@@ -1280,7 +1280,7 @@ ui_draw() {
 # opens it. The header says what the run does, never the command the person has just typed; a
 # project given as a URL or a folder is named by its last part. The header is part of the block.
 # When the starter has drawn the block, it hands over the number of lines it drew in BANANA_DRAWN,
-# and this draws over them.
+# and this draws over them; with no terminal, the header is printed already then.
 ui_begin() {
 	local name=${2:-}
 	name=${name%/}
@@ -1302,10 +1302,10 @@ ui_begin() {
 	ui_pose=0 ui_speed=0 ui_busy=0 ui_down="" ui_t0=$SECONDS ui_foot_lines=()
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
 	ui_rows=() ui_body=() ui_foot="" ui_foot_notes="" ui_cur=0 ui_bar=""
-	ui_drawn=0
+	ui_drawn=0 ui_said=0
 	case "${BANANA_DRAWN:-}" in
 		'' | *[!0-9]*) ;;
-		*) [ -z "$ui_live" ] || ui_drawn=$BANANA_DRAWN ;;
+		*) ui_drawn=$BANANA_DRAWN ;;
 	esac
 	unset BANANA_DRAWN
 	[ -z "$ui_live" ] || printf '%s' "${ESC}[?25l${ESC}[?7l" >&7
@@ -1378,11 +1378,41 @@ ui_end() {
 # The end line: "Done in m:ss", "Stopped after m:ss" or "Not started". Lines to act on
 # (ui_foot_act) and plain lines (ui_foot_note) go into the footer.
 ui_finish() {
-	ui_foot=$1
-	[ -n "$ui_live" ] || return 0
-	if [ "${1%% *}" = Stopped ]; then ui_down=1 ui_speed=0; else ui_land; fi
+	ui_foot=${1:-}
+	[ -n "$ui_live" ] || {
+		ui_plain end
+		return 0
+	}
+	if [ "${ui_foot%% *}" = Stopped ]; then ui_down=1 ui_speed=0; else ui_land; fi
 	ui_draw
 	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
+}
+
+# With no terminal the window is plain lines, each printed once: the header and an empty line
+# first, then every row that has ended, in order. $1 "end": the rows still to come as well, the
+# lines of a screen with no rows (ui_body), the end line and the footer. No colour, no trailing
+# spaces. ui_drawn counts the lines printed, ui_said the rows.
+ui_plain() {
+	local r
+	ui_rows=()
+	if [ "$ui_drawn" -eq 0 ]; then
+		ui_head_rows
+		ui_rows+=("")
+	fi
+	while [ "$ui_said" -lt "${#ui_p_label[@]}" ]; do
+		[ -n "${1:-}" ] || case "${ui_p_state[ui_said]}" in wait | busy | ask) break ;; esac
+		ui_row "$ui_said"
+		ui_rows+=("$ui_line")
+		ui_said=$((ui_said + 1))
+	done
+	if [ -n "${1:-}" ]; then
+		ui_rows+=(${ui_body[@]+"${ui_body[@]}"})
+		[ -z "$ui_foot" ] || ui_rows+=("" "$ui_foot")
+		ui_foot_rows
+		[ "${#ui_foot_lines[@]}" -eq 0 ] || ui_rows+=("" "${ui_foot_lines[@]}")
+	fi
+	for r in ${ui_rows[@]+"${ui_rows[@]}"}; do printf '%s\n' "${r%"${r##*[! ]}"}" >&7; done
+	ui_drawn=$((ui_drawn + ${#ui_rows[@]}))
 }
 
 
@@ -1425,16 +1455,17 @@ ui_report() { [ -z "${BANANA_PROGRESS:-}" ] || printf '%s\n' "$*" >>"$BANANA_PRO
 
 # Runs one command in the background, in its own process group, with no keyboard and its output
 # in the log ($ui_log), and turns the spinner in the foreground until it ends. With no terminal it
-# runs the command as it is. Wrap commands, not whole steps: the job is a subshell, so the
-# variables it sets are lost, and an exit in it ends only the job. A job never asks the person
-# anything: git gets GIT_TERMINAL_PROMPT=0 here, anything else that may ask runs through
-# ui_prompt, and a job that a read from the terminal stops anyway is ended (ui_watch). The job
-# reports progress with ui_report (or ui_count, ui_percent, ui_doing); $ui_hook, when set, also
-# runs on every frame (for a tool with its own progress format, like the Unity CLI).
+# runs the command in this shell, with its output in the log. Wrap commands, not whole steps: the
+# job is a subshell, so the variables it sets are lost, and an exit in it ends only the job. A job
+# never asks the person anything: git gets GIT_TERMINAL_PROMPT=0 here, anything else that may ask
+# runs through ui_prompt, and a job that a read from the terminal stops anyway is ended
+# (ui_watch). The job reports progress with ui_report (or ui_count, ui_percent, ui_doing);
+# $ui_hook, when set, also runs on every frame (for a tool with its own progress format, like the
+# Unity CLI).
 ui_run() {
 	local rc pid
 	[ -n "$ui_live" ] || {
-		"$@"
+		"$@" >>"$ui_log" 2>&1
 		return
 	}
 	ui_partial=""
@@ -1499,7 +1530,8 @@ ui_watch() {
 # the tool's lines. Full ($1 "full"), for a tool that redraws its own screen like an Ink app, which
 # a short scroll region breaks: what to do on line 1, a rule under it, and the rest of the screen
 # to the tool. A resize while the tool runs is drawn after it. Afterwards the screen comes back as
-# it was, and the rows go on.
+# it was, and the rows go on. With no terminal: the lines of what to do, then the tool, with its
+# output where the plain lines go.
 ui_prompt() {
 	local rc full="" rule="" k=0
 	[ "$1" != full ] || {
@@ -1507,8 +1539,13 @@ ui_prompt() {
 		shift
 	}
 	[ -n "$ui_live" ] || {
-		"$@"
-		return
+		ui_foot_rows
+		[ "$ui_foot_acts" -eq 0 ] || printf '%s\n' "${ui_foot_lines[@]:0:ui_foot_acts}" >&7
+		ui_drawn=$((ui_drawn + ui_foot_acts))
+		"$@" >&7 2>&7
+		rc=$?
+		ui_p_notes[ui_cur]=""
+		return "$rc"
 	}
 	ui_kept=$ui_drawn
 	ui_p_state[ui_cur]=ask
@@ -1549,25 +1586,18 @@ log_dir=${TMPDIR:-/tmp}
 log_file="${log_dir%/}/banana.log"
 log() { [ -n "$*" ] && printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$log_file" 2>/dev/null || true; }
 
-# With the look, the screen shows only the block: these lines go to the record alone.
-say() {
-	[ -n "$ui_live" ] || printf '%s\n' "$*"
-	log "$*"
-}
+# The start of a step, in the record.
+step() { log "==> $*"; }
 
-step() {
-	[ -n "$ui_live" ] || printf '\n==> %s\n' "$*"
-	log "==> $*"
-}
-
-# With the look, a stop is the current row with a cross and a few words, and what to do: $1 the
-# message, $2 the row's words (24 cells at most), and a message of one sentence gets "Run banana
-# again." after it. With no $2, a first sentence of at most 24 characters gives the words and the
-# rest of the message what to do; a longer one gives "stopped", and the whole message is what to do.
+# Once there are rows, a stop is the current row with a cross and a few words, and what to do: $1
+# the message, $2 the row's words (24 cells at most), and a message of one sentence gets "Run
+# banana again." after it. With no $2, a first sentence of at most 24 characters gives the words
+# and the rest of the message what to do; a longer one gives "stopped", and the whole message is
+# what to do.
 fail() {
 	local message=$1 short=${2:-} first rest
 	log "STOPPED: $message"
-	if [ -n "$ui_live" ] && [ "${#ui_p_label[@]}" -gt 0 ]; then
+	if [ "${#ui_p_label[@]}" -gt 0 ]; then
 		log "$CONTACT"
 		if [ -n "$short" ]; then
 			case "$message" in *". "*) ;; *) message="$message Run banana again." ;; esac
@@ -1609,15 +1639,6 @@ usage() {
 		"  --path           passed on to that script"
 }
 
-admin_notice() {
-	if [ "$admin_notice_shown" = no ]; then
-		admin_notice_shown=yes
-		say ""
-		say "Some of this installs software, which needs administrator rights on this machine."
-		say "You will be asked for your password or to approve a prompt. That is expected."
-	fi
-}
-
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--branch)
@@ -1650,8 +1671,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$repo" ]; then
-	say "This line needs to know which project to set up, and it was pasted without that part."
-	say ""
+	printf '%s\n\n' "This line needs to know which project to set up, and it was pasted without that part."
 	usage
 	fail "Ask the person who onboarded you for the full line - theirs already carries the project."
 fi
@@ -1701,9 +1721,10 @@ case "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" in
 	super-banana-studios/setup) ;;
 	*) ui_live="" ;;
 esac
-if [ -n "$ui_live" ] && ! { : >>"$log_file"; } 2>/dev/null; then
-	ui_live=""
+if ! { : >>"$log_file"; } 2>/dev/null; then
+	ui_live="" ui_log=/dev/null
 fi
+ui_widths
 if [ -n "$ui_live" ]; then
 	exec >>"$log_file" 2>&1 </dev/null
 fi
@@ -1716,22 +1737,20 @@ log "----- the starter started on $kernel $machine: setup.sh $repo${branch:+ --b
 # a Unity row. banana get with no project shows the list of projects, which has one row.
 first_phase=Apps
 first_since=0
-if [ -n "$ui_live" ]; then
-	mode=$(printf '%s' "${BANANA_MODE:-update}" | tr '[:upper:]' '[:lower:]')
-	project=${BANANA_PROJECT:-}
-	head_mode=$mode
-	[ -n "${BANANA_MODE:-}" ] || head_mode=first
-	ui_begin "$head_mode" "${BANANA_OPENING:-$project}"
-	if [ "$mode" = get ] && [ -z "$project" ]; then
-		first_phase=Projects
-		ui_phases Projects
-	elif [ "$mode" = get ]; then
-		ui_phases Apps Sign-in Download AI Editors
-	else
-		ui_phases Apps Sign-in Projects AI Editors ${BANANA_OPENING:+Unity}
-	fi
-	ui_phase "$first_phase" checking
+mode=$(printf '%s' "${BANANA_MODE:-update}" | tr '[:upper:]' '[:lower:]')
+project=${BANANA_PROJECT:-}
+head_mode=$mode
+[ -n "${BANANA_MODE:-}" ] || head_mode=first
+ui_begin "$head_mode" "${BANANA_OPENING:-$project}"
+if [ "$mode" = get ] && [ -z "$project" ]; then
+	first_phase=Projects
+	ui_phases Projects
+elif [ "$mode" = get ]; then
+	ui_phases Apps Sign-in Download AI Editors
+else
+	ui_phases Apps Sign-in Projects AI Editors ${BANANA_OPENING:+Unity}
 fi
+ui_phase "$first_phase" checking
 
 # The GitHub sign-in and the access stop belong to the Sign-in row. While Sign-in is the current
 # row, Apps waits again. The list of projects has only its one row, which shows them itself.
@@ -1779,11 +1798,11 @@ case "$os" in
 esac
 
 case "$os" in
-	macos) say "Setting up $repo on macOS ($machine)." ;;
-	linux) say "Setting up $repo on Linux ($machine)." ;;
-	*) say "Setting up $repo on Windows ($machine)." ;;
+	macos) log "Setting up $repo on macOS ($machine)." ;;
+	linux) log "Setting up $repo on Linux ($machine)." ;;
+	*) log "Setting up $repo on Windows ($machine)." ;;
 esac
-say "You need administrator rights on this machine and a GitHub account in the organization."
+log "You need administrator rights on this machine and a GitHub account in the organization."
 
 # Homebrew's installer asks for Enter and the password itself, so it runs as a prompt.
 install_homebrew() {
@@ -1792,26 +1811,21 @@ install_homebrew() {
 
 if [ "$os" = macos ]; then
 	if [ ! -x /opt/homebrew/bin/brew ]; then
-		admin_notice
 		step "Installing Homebrew, which also installs Apple's command line tools (they carry git)"
-		if [ -n "$ui_live" ]; then
-			ui_doing "installing Homebrew"
-			ui_act "? Press Enter when Homebrew asks, then type the password that unlocks this Mac."
-		fi
+		ui_doing "installing Homebrew"
+		ui_act "? Press Enter when Homebrew asks, then type the password that unlocks this Mac."
 		ui_prompt install_homebrew ||
 			fail "Homebrew did not install, so git, git-lfs and gh cannot be installed either." "Homebrew failed"
-		[ -z "$ui_live" ] || ui_doing checking
+		ui_doing checking
 	fi
 	[ -x /opt/homebrew/bin/brew ] || fail "Homebrew is not at /opt/homebrew/bin/brew after installing it." "Homebrew not found"
 	eval "$(/opt/homebrew/bin/brew shellenv)"
 
-	if ! ui_run brew list --formula git-lfs >/dev/null 2>&1; then
-		admin_notice
+	if ! ui_run brew list --formula git-lfs; then
 		step "Installing Git LFS"
 		ui_run brew install git-lfs || fail "Git LFS did not install." "Git LFS failed"
 	fi
-	if ! ui_run brew list --formula gh >/dev/null 2>&1; then
-		admin_notice
+	if ! ui_run brew list --formula gh; then
 		step "Installing the GitHub CLI"
 		ui_run brew install gh || fail "The GitHub CLI did not install." "GitHub CLI failed"
 	fi
@@ -1851,7 +1865,6 @@ if [ "$os" = linux ]; then
 	git lfs version >/dev/null 2>&1 || missing="$missing git-lfs"
 	command -v gh >/dev/null 2>&1 || missing="$missing gh"
 	if [ -n "$missing" ]; then
-		admin_notice
 		step "Installing$missing"
 		if command -v pacman >/dev/null 2>&1; then
 			manager=pacman
@@ -1875,9 +1888,7 @@ if ! command -v gh >/dev/null 2>&1; then
 	fail "The GitHub CLI is still not there after the install step." "GitHub CLI not found"
 fi
 
-# A redirection after ui_run is for the plain lines only: with the look, the job's output goes to
-# the record.
-ui_run git lfs install >/dev/null || fail "git lfs install failed, so large files would not be downloaded." "Git LFS not switched on"
+ui_run git lfs install || fail "git lfs install failed, so large files would not be downloaded." "Git LFS not switched on"
 
 step "Checking the GitHub sign-in"
 # GH_TOKEN and GITHUB_TOKEN beat a stored sign-in at everything, and while either is set the
@@ -1886,22 +1897,22 @@ step "Checking the GitHub sign-in"
 # therefore stops here: measured on a colleague's Mac on 2026-09-15. A stale token also makes
 # the access check below fail on an account that can read the repository. The project's own
 # script drops the two the same way, but this step runs first, so it has to do it too; exec
-# below carries the cleared environment on. With the look, the screen says nothing here:
+# below carries the cleared environment on. The screen says nothing here:
 # BANANA_TOKEN_IGNORED tells tools/setup.sh to say it in its Sign-in row, with the profile file
 # that sets the token, or "-" when none was found.
 if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; then
 	unset GH_TOKEN GITHUB_TOKEN
-	say "Your shell sets a GitHub token in GH_TOKEN or GITHUB_TOKEN, and GitHub's tool uses it"
-	say "instead of your account. It is ignored for this run, and you sign in as yourself below."
+	log "Your shell sets a GitHub token in GH_TOKEN or GITHUB_TOKEN, and GitHub's tool uses it"
+	log "instead of your account. It is ignored for this run, and you sign in as yourself below."
 	token_profile=-
 	for profile in "$HOME/.zshrc" "$HOME/.zprofile" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
 		if [ -f "$profile" ] && grep -q "GH_TOKEN\|GITHUB_TOKEN" "$profile" 2>/dev/null; then
-			say "It is set in $profile and comes back in every new terminal - take it out there."
+			log "It is set in $profile and comes back in every new terminal - take it out there."
 			token_profile=$profile
 			break
 		fi
 	done
-	[ -z "$ui_live" ] || export BANANA_TOKEN_IGNORED="$token_profile"
+	export BANANA_TOKEN_IGNORED="$token_profile"
 fi
 # A GitHub outage or a rate limit is not a missing access: the person waits and runs it again.
 # $1 what gh printed, $2 what it was doing.
@@ -1910,13 +1921,10 @@ stop_on_github_down() {
 	github_down "$1" || return 0
 	[ -z "${BANANA_MODE:-}" ] ||
 		again="banana $(printf '%s' "$BANANA_MODE" | tr '[:upper:]' '[:lower:]')${BANANA_PROJECT:+ $BANANA_PROJECT}"
-	if [ -n "$ui_live" ]; then
-		log "STOPPED: GitHub did not answer $2"
-		accounts_row ""
-		ui_stop "GitHub is not answering" "Wait a few minutes, then run $again again."
-		exit 1
-	fi
-	fail "GitHub did not answer $2: it is down or busy for now ($(printf '%s\n' "$1" | head -n 1)). Run $again again in a few minutes."
+	log "STOPPED: GitHub did not answer $2: it is down or busy for now ($(printf '%s\n' "$1" | head -n 1))"
+	accounts_row ""
+	ui_stop "GitHub is not answering" "Wait a few minutes, then run $again again."
+	exit 1
 }
 
 # In a full GitHub outage gh auth status fails as for a bad sign-in: "The token in keyring is
@@ -1925,30 +1933,24 @@ stop_on_github_down() {
 # github_down reads. tools/setup.sh does the same.
 check_sign_in() { gh api user --jq .login >/dev/null 2>"$work/sign-in"; }
 
-if ui_run gh auth status --hostname github.com >/dev/null 2>&1; then
-	if [ -n "$ui_live" ]; then
-		log "Already signed in to GitHub."
-	else
-		say "Already signed in as $(gh api user --jq .login 2>/dev/null)."
-	fi
+if ui_run gh auth status --hostname github.com; then
+	log "Already signed in to GitHub."
 else
 	if ! ui_run check_sign_in; then
 		log "gh: $(cat "$work/sign-in" 2>/dev/null)"
 		stop_on_github_down "$(cat "$work/sign-in" 2>/dev/null)" "the check of your GitHub sign-in"
 	fi
-	say "The GitHub tool may first ask whether git may use this sign-in too - press Enter for yes. It"
-	say "then copies a one-time code and waits for Enter. Enter opens the browser: sign in with your"
-	say "GitHub account there, paste the code, then come back here."
-	if [ -n "$ui_live" ]; then
-		accounts_row "your GitHub account"
-		ui_act "? Press Enter, then sign in to GitHub in your browser and type this code:"
-	fi
+	log "The GitHub tool may first ask whether git may use this sign-in too - press Enter for yes. It"
+	log "then copies a one-time code and waits for Enter. Enter opens the browser: sign in with your"
+	log "GitHub account there, paste the code, then come back here."
+	accounts_row "your GitHub account"
+	ui_act "? Press Enter, then sign in to GitHub in your browser and type this code:"
 	# --expiring=false keeps the default token and hides gh's tip about --expiring above the code.
 	ui_prompt gh auth login --hostname github.com --web --git-protocol https --expiring=false ||
 		fail "The GitHub sign-in did not finish, so nothing further can be downloaded." "GitHub sign-in failed"
-	[ -z "$ui_live" ] || first_row_again
+	first_row_again
 fi
-ui_run gh auth setup-git --hostname github.com >/dev/null 2>&1 || fail "git could not be pointed at your GitHub sign-in." "git setup failed"
+ui_run gh auth setup-git --hostname github.com || fail "git could not be pointed at your GitHub sign-in." "git setup failed"
 
 github_login() { gh api user --jq .login >"$work/login"; }
 check_access() { gh repo view "$repo" --json name >/dev/null 2>"$work/access"; }
@@ -1964,15 +1966,12 @@ if [ "$access" -ne 0 ]; then
 	stop_on_github_down "$(cat "$work/access" 2>/dev/null)" "the check of your access to $repo"
 	ui_run github_login 2>/dev/null
 	who=$(cat "$work/login" 2>/dev/null)
-	if [ -n "$ui_live" ]; then
-		log "STOPPED: no access to $repo for ${who:-unknown}"
-		accounts_row ""
-		ui_stop "no access to the studio" "Ask Nikolay to add your GitHub account (${who:-unknown}) to the studio, then run banana update again."
-		exit 1
-	fi
-	fail "Your GitHub account (${who:-unknown}) cannot see $repo, so it is either not there or not yours to read yet. You are probably not in the Super Banana dev team."
+	log "STOPPED: no access to $repo for ${who:-unknown}"
+	accounts_row ""
+	ui_stop "no access to the studio" "Ask Nikolay to add your GitHub account (${who:-unknown}) to the studio, then run banana update again."
+	exit 1
 fi
-say "You can read $repo."
+log "You can read $repo."
 
 download_setup_script() {
 	gh api "repos/$repo/contents/tools/setup.sh" -H "Accept: application/vnd.github.raw" >"$script" 2>"$work/download"
