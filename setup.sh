@@ -118,6 +118,7 @@ ui_init() {
 # light and dark themes. Under 256 colours it stays SGR 2, never 90: some themes (Solarized dark)
 # make 90 the colour of their background. The ✓ is bold 28, a dark green: a lighter green looks
 # lighter than the grey details beside it on a light theme, and bold keeps it clear on a dark one.
+# The × is bold 196, a pure red that reads as red on both; a softer red looks pink on white.
 ui_colours() {
 	c_rst="${ESC}[0m" c_dim="${ESC}[2m" c_bold="${ESC}[1m"
 	ui_depth=$(tput colors 2>/dev/null)
@@ -125,7 +126,7 @@ ui_colours() {
 	if [ "${TERM:-}" = linux ] || [ "$ui_depth" -lt 256 ]; then
 		c_acc="${ESC}[1;33m" c_look="${ESC}[1;33m" c_ok="${ESC}[32m" c_bad="${ESC}[1;31m"
 	else
-		c_acc="${ESC}[38;5;178m" c_look="${ESC}[1;38;5;172m" c_ok="${ESC}[1;38;5;28m" c_bad="${ESC}[1;38;5;167m"
+		c_acc="${ESC}[38;5;178m" c_look="${ESC}[1;38;5;172m" c_ok="${ESC}[1;38;5;28m" c_bad="${ESC}[1;38;5;196m"
 		c_dim="${ESC}[38;5;244m"
 	fi
 	# With the ASCII set on Windows, as on the classic console, which may draw neither SGR 2 nor
