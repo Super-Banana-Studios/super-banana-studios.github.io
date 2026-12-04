@@ -1055,7 +1055,7 @@ ui_row() {
 		busy) glyph=${ui_frames[ui_tick % ${#ui_frames[@]}]} gc=$c_acc lc="" dc=$c_dim ;;
 		ask) glyph=$g_ask gc=$c_look lc="" dc="" ;;
 		ok) glyph=$g_ok gc=$c_ok lc="" dc=$c_dim ;;
-		warn) glyph=$g_warn gc=$c_look lc="" dc="" ;;
+		warn) glyph=$g_warn gc=$c_look lc="" dc=$c_dim ;;
 		*) glyph=$g_bad gc=$c_bad lc="" dc="" ;;
 	esac
 	ui_pad "${ui_p_label[i]}" "$ui_label_w"
