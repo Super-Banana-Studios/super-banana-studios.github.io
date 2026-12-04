@@ -960,7 +960,7 @@ ui_head_rows() {
 		ui_seg "" "banana"
 		ui_seg "" " $g_dot "
 	fi
-	ui_seg "$c_bold" "$ui_head"
+	ui_seg "" "$ui_head"
 	ui_rows+=("$ui_line")
 }
 
@@ -1052,8 +1052,8 @@ ui_row() {
 	ui_line="" ui_room=$ui_row_w
 	case "${ui_p_state[i]}" in
 		wait) glyph=$g_wait gc=$c_dim lc=$c_dim dc=$c_dim ;;
-		busy) glyph=${ui_frames[ui_tick % ${#ui_frames[@]}]} gc=$c_acc lc=$c_bold dc="" ;;
-		ask) glyph=$g_ask gc=$c_look lc=$c_bold dc="" ;;
+		busy) glyph=${ui_frames[ui_tick % ${#ui_frames[@]}]} gc=$c_acc lc="" dc=$c_dim ;;
+		ask) glyph=$g_ask gc=$c_look lc="" dc="" ;;
 		ok) glyph=$g_ok gc=$c_ok lc="" dc=$c_dim ;;
 		warn) glyph=$g_warn gc=$c_look lc="" dc="" ;;
 		*) glyph=$g_bad gc=$c_bad lc="" dc="" ;;
@@ -1077,7 +1077,7 @@ ui_row() {
 		pct="    $ui_n%"
 		ui_seg "" " ${pct:${#pct}-4}"
 	elif [ "${ui_p_state[i]}" = busy ] && [ "$ui_bar" = count ]; then
-		ui_seg "" "$ui_n/$ui_total "
+		ui_seg "$c_dim" "$ui_n/$ui_total "
 		ui_seg "$c_dim" "$ui_item"
 		[ "$slow" -eq 0 ] || ui_seg "" "${ui_spaces:0:ui_room}"
 	else
@@ -1126,7 +1126,10 @@ ui_build() {
 	if [ -n "$ui_foot" ]; then
 		ui_line="" ui_room=$ui_row_w
 		case "$ui_foot" in
-			Stopped*) ui_seg "$c_bad" "$ui_foot" ;;
+			Stopped*)
+				ui_seg "$c_bad" "Stopped"
+				ui_seg "" "${ui_foot#Stopped}"
+				;;
 			*) ui_seg "" "$ui_foot" ;;
 		esac
 		ui_rows+=("" "$ui_line")
@@ -1137,18 +1140,18 @@ ui_build() {
 }
 
 # The footer: 4 lines at the full width, in ui_foot_lines. Its paragraphs, in this order: what the
-# person must do (act, bold); the notes (note, quiet dim), where notes of one kind about many
-# things (group|<what>|<name>) are one paragraph, "<what>: <name>, <name>."; text quoted from a
-# tool (quote, dim); on a stop the log line. When they need more than 4 lines, the quoted text is
-# cut first, then the notes; the log line of a stop always stays, and with no stop the last line
-# says where the rest is.
+# person must do in a phase (act, bold); the lines of the screen's end (ui_foot_act, ui_foot_note),
+# in the order they were given, as in "It is in <folder>. Open it with ..."; the notes of the
+# phases (note, quiet dim), where notes of one kind about many things (group|<what>|<name>) are
+# one paragraph, "<what>: <name>, <name>."; text quoted from a tool (quote, dim); on a stop the
+# log line. When they need more than 4 lines, the quoted text is cut first, then the notes; the
+# log line of a stop always stays, and with no stop the last line says where the rest is.
 ui_foot_rows() {
 	local all="" i=0 acts notes quotes log keep text_w=$ui_text_w one kind rest seen="" what names more room cut
 	while [ "$i" -lt "${#ui_p_notes[@]}" ]; do
 		all="$all${ui_p_notes[i]}"
 		i=$((i + 1))
 	done
-	all="$all$ui_foot_notes"
 	ui_text_w=$ui_foot_w
 	keep=(${ui_rows[@]+"${ui_rows[@]}"})
 	acts=() notes=() quotes=() log=()
@@ -1157,6 +1160,15 @@ ui_foot_rows() {
 	while [ -n "$rest" ]; do
 		one=${rest%%"$NL"*} rest=${rest#*"$NL"}
 		[ "${one%%|*}" != act ] || ui_wrap "${one#*|}" "$c_bold"
+	done
+	rest=$ui_foot_notes
+	while [ -n "$rest" ]; do
+		one=${rest%%"$NL"*} rest=${rest#*"$NL"}
+		case "${one%%|*}" in
+			act) ui_wrap "${one#*|}" "$c_bold" ;;
+			quiet) ui_wrap "${one#*|}" "$c_dim" ;;
+			*) ui_wrap "${one#*|}" "" ;;
+		esac
 	done
 	acts=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=()
@@ -1189,10 +1201,10 @@ ui_foot_rows() {
 	done
 	quotes=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=()
-	case "$ui_foot" in Stopped*) [ -z "$ui_help" ] || ui_wrap "$ui_help." "$c_dim" ;; esac
+	case "$ui_foot" in Stopped*) [ -z "$ui_help" ] || ui_wrap "$ui_help." "" ;; esac
 	log=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=()
-	[ -z "$ui_help" ] || ui_wrap "More in ${ui_help##* }." "$c_dim"
+	[ -z "$ui_help" ] || ui_wrap "More in ${ui_help##* }." ""
 	cut=(${ui_rows[@]+"${ui_rows[@]}"})
 	ui_rows=(${notes[@]+"${notes[@]}"} ${quotes[@]+"${quotes[@]}"})
 	room=$((4 - ${#log[@]}))
@@ -1342,14 +1354,24 @@ ui_percent() {
 	ui_bar=pct ui_n=$1 ui_total=100 ui_item=${2:-}
 	ui_draw
 }
-ui_act() { ui_p_notes[ui_cur]="${ui_p_notes[ui_cur]}act|$*$NL"; ui_draw; }
+ui_act() { ui_p_notes[ui_cur]="${ui_p_notes[ui_cur]}act|$*$NL"; ui_warned; ui_draw; }
 
 ui_quote() { ui_p_notes[ui_cur]="${ui_p_notes[ui_cur]}quote|$*$NL"; ui_draw; }
+
+# A phase that ended well but left a note or an act in the footer gets ! instead of ✓: the person
+# has something to read there. A grey note (ui_quiet_note) does not count.
+ui_warned() {
+	[ "${ui_p_state[ui_cur]:-}" = ok ] || return 0
+	case "$NL${ui_p_notes[ui_cur]}" in
+		*"${NL}note|"* | *"${NL}group|"* | *"${NL}act|"*) ui_p_state[ui_cur]=warn ;;
+	esac
+}
 
 # Ends the current phase: ok, warn or bad, with its result in a few words.
 ui_end() {
 	ui_bar=""
 	ui_p_state[ui_cur]=$1 ui_p_detail[ui_cur]=${2:-}
+	ui_warned
 	ui_draw
 }
 
@@ -1538,21 +1560,27 @@ step() {
 	log "==> $*"
 }
 
-# With the look, a stop is the current row with a cross and a few words, and one sentence to act
-# on: a first sentence of at most 40 characters gives the words, the rest of the message the
-# sentence. A longer first sentence gives "stopped", and the whole message is the sentence.
+# With the look, a stop is the current row with a cross and a few words, and what to do: $1 the
+# message, $2 the row's words (24 cells at most), and a message of one sentence gets "Run banana
+# again." after it. With no $2, a first sentence of at most 24 characters gives the words and the
+# rest of the message what to do; a longer one gives "stopped", and the whole message is what to do.
 fail() {
-	local message=$* first rest
+	local message=$1 short=${2:-} first rest
 	log "STOPPED: $message"
 	if [ -n "$ui_live" ] && [ "${#ui_p_label[@]}" -gt 0 ]; then
 		log "$CONTACT"
+		if [ -n "$short" ]; then
+			case "$message" in *". "*) ;; *) message="$message Run banana again." ;; esac
+			ui_stop "$short" "$message"
+			exit 1
+		fi
 		first=${message%%. *}
 		if [ "$first" = "$message" ]; then
 			first=${message%.} rest=""
 		else
 			rest=${message#*. }
 		fi
-		if [ "${#first}" -le 40 ]; then
+		if [ "${#first}" -le 24 ]; then
 			ui_stop "$first" "${rest:-Run banana again.}"
 		else
 			ui_stop "stopped" "$message"
@@ -1728,7 +1756,7 @@ first_row_again() {
 }
 
 unsupported() {
-	fail "This line supports Windows 10 version 21H1 or newer and Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is $*."
+	fail "This line supports Windows 10 version 21H1 or newer and Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is $*." "computer not supported"
 }
 
 log "==> Checking this machine"
@@ -1736,14 +1764,14 @@ log "==> Checking this machine"
 case "$os" in
 	macos)
 		[ "$machine" = arm64 ] || unsupported "a Mac with an Intel processor ($machine)"
-		[ "$(id -u)" != 0 ] || fail "Run this line as yourself, without sudo. It will ask for your password when it needs it."
+		[ "$(id -u)" != 0 ] || fail "Run this line as yourself, without sudo. It will ask for your password when it needs it." "run without sudo"
 		;;
 	windows)
 		[ "$machine" = x86_64 ] || unsupported "Windows on $machine"
 		;;
 	linux)
 		[ "$machine" = x86_64 ] || unsupported "Linux on $machine"
-		[ "$(id -u)" != 0 ] || fail "Run this line as yourself, without sudo. It will ask for your password when it needs it."
+		[ "$(id -u)" != 0 ] || fail "Run this line as yourself, without sudo. It will ask for your password when it needs it." "run without sudo"
 		;;
 	*)
 		unsupported "$kernel $machine"
@@ -1771,21 +1799,21 @@ if [ "$os" = macos ]; then
 			ui_act "? Press Enter when Homebrew asks, then type the password that unlocks this Mac."
 		fi
 		ui_prompt install_homebrew ||
-			fail "Homebrew did not install, so git, git-lfs and gh cannot be installed either."
+			fail "Homebrew did not install, so git, git-lfs and gh cannot be installed either." "Homebrew failed"
 		[ -z "$ui_live" ] || ui_doing checking
 	fi
-	[ -x /opt/homebrew/bin/brew ] || fail "Homebrew is not at /opt/homebrew/bin/brew after installing it."
+	[ -x /opt/homebrew/bin/brew ] || fail "Homebrew is not at /opt/homebrew/bin/brew after installing it." "Homebrew not found"
 	eval "$(/opt/homebrew/bin/brew shellenv)"
 
 	if ! ui_run brew list --formula git-lfs >/dev/null 2>&1; then
 		admin_notice
 		step "Installing Git LFS"
-		ui_run brew install git-lfs || fail "Git LFS did not install."
+		ui_run brew install git-lfs || fail "Git LFS did not install." "Git LFS failed"
 	fi
 	if ! ui_run brew list --formula gh >/dev/null 2>&1; then
 		admin_notice
 		step "Installing the GitHub CLI"
-		ui_run brew install gh || fail "The GitHub CLI did not install."
+		ui_run brew install gh || fail "The GitHub CLI did not install." "GitHub CLI failed"
 	fi
 fi
 
@@ -1797,7 +1825,7 @@ ask_password() {
 	ui_doing "asking for your password"
 	ui_act "? Type the password you use to unlock this computer. It stays hidden."
 	ui_prompt sudo -v ||
-		fail "The password was not accepted. Run banana again and type the password you use to unlock this computer."
+		fail "The password was not accepted. Run banana again and type the password you use to unlock this computer." "password not accepted"
 	ui_doing checking
 }
 
@@ -1832,24 +1860,24 @@ if [ "$os" = linux ]; then
 		elif command -v dnf >/dev/null 2>&1; then
 			manager=dnf
 		else
-			fail "This Linux has none of pacman, apt or dnf. Install$missing yourself, then run the line again."
+			fail "This Linux has none of pacman, apt or dnf. Install$missing yourself, then run the line again." "no package manager"
 		fi
 		ask_password
-		ui_run "install_with_$manager" || fail "$manager did not install$missing."
+		ui_run "install_with_$manager" || fail "$manager did not install$missing." "$manager failed"
 	fi
 fi
 
-command -v git >/dev/null 2>&1 || fail "git is still not there after the install step."
+command -v git >/dev/null 2>&1 || fail "git is still not there after the install step." "git not found"
 if ! command -v gh >/dev/null 2>&1; then
 	if [ "$os" = windows ]; then
-		fail "The GitHub CLI is missing. On Windows, run this line in PowerShell instead: $POWERSHELL_LINE"
+		fail "The GitHub CLI is missing. On Windows, run this line in PowerShell instead: $POWERSHELL_LINE" "no GitHub CLI"
 	fi
-	fail "The GitHub CLI is still not there after the install step."
+	fail "The GitHub CLI is still not there after the install step." "GitHub CLI not found"
 fi
 
 # A redirection after ui_run is for the plain lines only: with the look, the job's output goes to
 # the record.
-ui_run git lfs install >/dev/null || fail "git lfs install failed, so large files would not be downloaded."
+ui_run git lfs install >/dev/null || fail "git lfs install failed, so large files would not be downloaded." "Git LFS not switched on"
 
 step "Checking the GitHub sign-in"
 # GH_TOKEN and GITHUB_TOKEN beat a stored sign-in at everything, and while either is set the
@@ -1917,10 +1945,10 @@ else
 	fi
 	# --expiring=false keeps the default token and hides gh's tip about --expiring above the code.
 	ui_prompt gh auth login --hostname github.com --web --git-protocol https --expiring=false ||
-		fail "The GitHub sign-in did not finish, so nothing further can be downloaded."
+		fail "The GitHub sign-in did not finish, so nothing further can be downloaded." "GitHub sign-in failed"
 	[ -z "$ui_live" ] || first_row_again
 fi
-ui_run gh auth setup-git --hostname github.com >/dev/null 2>&1 || fail "git could not be pointed at your GitHub sign-in."
+ui_run gh auth setup-git --hostname github.com >/dev/null 2>&1 || fail "git could not be pointed at your GitHub sign-in." "git setup failed"
 
 github_login() { gh api user --jq .login >"$work/login"; }
 check_access() { gh repo view "$repo" --json name >/dev/null 2>"$work/access"; }
@@ -1930,7 +1958,7 @@ ui_run check_access
 access=$?
 if [ "$access" -ne 0 ]; then
 	if [ "$access" -eq 4 ]; then
-		fail "You are not signed in to GitHub, so your access to $repo cannot be checked. Run the line again."
+		fail "You are not signed in to GitHub, so your access to $repo cannot be checked. Run the line again." "not signed in to GitHub"
 	fi
 	log "gh: $(cat "$work/access" 2>/dev/null)"
 	stop_on_github_down "$(cat "$work/access" 2>/dev/null)" "the check of your access to $repo"
@@ -1939,7 +1967,7 @@ if [ "$access" -ne 0 ]; then
 	if [ -n "$ui_live" ]; then
 		log "STOPPED: no access to $repo for ${who:-unknown}"
 		accounts_row ""
-		ui_stop "no access to the studio on GitHub" "Ask Nikolay to add your GitHub account (${who:-unknown}) to the studio, then run banana update again."
+		ui_stop "no access to the studio" "Ask Nikolay to add your GitHub account (${who:-unknown}) to the studio, then run banana update again."
 		exit 1
 	fi
 	fail "Your GitHub account (${who:-unknown}) cannot see $repo, so it is either not there or not yours to read yet. You are probably not in the Super Banana dev team."
@@ -1951,13 +1979,13 @@ download_setup_script() {
 }
 
 log "==> Downloading the setup script"
-script=$(mktemp) || fail "A temporary file could not be created."
+script=$(mktemp) || fail "A temporary file could not be created." "no temporary file"
 if ! ui_run download_setup_script; then
 	log "gh: $(cat "$work/download" 2>/dev/null)"
 	stop_on_github_down "$(cat "$work/download" 2>/dev/null)" "the download of tools/setup.sh from $repo"
-	fail "$repo has no tools/setup.sh on its main branch, so there is nothing to run after this point."
+	fail "$repo has no tools/setup.sh on its main branch, so there is nothing to run after this point." "no tools/setup.sh"
 fi
-[ -s "$script" ] || fail "tools/setup.sh came back empty from $repo."
+[ -s "$script" ] || fail "tools/setup.sh came back empty from $repo." "tools/setup.sh empty"
 
 set -- "$repo"
 [ -n "$branch" ] && set -- "$@" --branch "$branch"
