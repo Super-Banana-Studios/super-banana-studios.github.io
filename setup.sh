@@ -103,6 +103,7 @@ ui_init() {
 	ui_spaces="                                        "
 	ui_col5="     " ui_col15="               "
 	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_hook="" ui_partial="" ui_reading=""
+	ui_tty=""
 	ui_head="" ui_foot="" ui_foot_tail="" ui_foot_colour="" ui_foot_notes=""
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
 	ui_cur=0 ui_bar="" ui_n=0 ui_total=0 ui_item="" ui_shown=0 ui_since=$SECONDS
@@ -137,12 +138,41 @@ ui_widths() {
 }
 
 ui_restore() {
+	ui_keys_on
 	[ -n "$ui_live" ] || return 0
 	if [ -n "$ui_alt" ]; then
 		printf '%s' "${ESC}[?1049l" >&7
 		ui_alt="" ui_drawn=$ui_kept
 	fi
 	printf '%s' "${ESC}[0m${ESC}[?7h${ESC}[?25h" >&7
+}
+
+# Keys typed while the block is drawn would echo into it, and an Enter would push it down, so the
+# echo is off from ui_phases on. ui_restore turns it back on at every end and every stop, and
+# ui_prompt for the tool it runs. Only in the foreground: a background job that sets the terminal
+# is stopped. Windows has no ps to tell.
+ui_keys_off() {
+	[ -n "$ui_live" ] || return 0
+	if [ -z "$ui_tty" ]; then
+		case "${OSTYPE:-}" in
+			msys* | cygwin*) ;;
+			*) ps -o pgid= -o tpgid= -p $$ 2>/dev/null | awk '$1 != $2 { exit 1 }' || return 0 ;;
+		esac
+		ui_tty=$(stty -g 2>/dev/null </dev/tty) || return 0
+	fi
+	stty -echo 2>/dev/null </dev/tty
+}
+
+# Gives the keys back as they were. What was typed while the echo was off is dropped first, so it
+# does not wait at the shell prompt or answer the next question. Not on Windows, where a read of
+# the console might wait for a key.
+ui_keys_on() {
+	[ -n "${ui_tty:-}" ] || return 0
+	case "${OSTYPE:-}" in
+		msys* | cygwin*) ;;
+		*) stty -icanon min 0 time 0 2>/dev/null </dev/tty && cat >/dev/null 2>&1 </dev/tty ;;
+	esac
+	stty "$ui_tty" 2>/dev/null </dev/tty
 }
 
 # The job runs in its own process group, so a stop reaches what it started (git, curl, the Unity
@@ -451,6 +481,7 @@ ui_begin() {
 ui_phases() {
 	local i=0
 	ui_p_label=("$@")
+	ui_keys_off
 	while [ "$i" -lt "$#" ]; do
 		ui_p_state[i]=wait ui_p_detail[i]="" ui_p_notes[i]=""
 		i=$((i + 1))
@@ -615,8 +646,10 @@ ui_prompt() {
 	ui_drawn=0
 	ui_draw
 	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
+	ui_keys_on
 	"$@" </dev/tty >&7 2>&7
 	rc=$?
+	ui_keys_off
 	printf '%s' "${ESC}[?1049l${ESC}[?25l${ESC}[?7l" >&7
 	ui_alt=""
 	ui_drawn=$ui_kept
@@ -1053,9 +1086,9 @@ set -- "$repo"
 [ -n "$checkout" ] && set -- "$@" --path "$checkout"
 
 # The hand-over: tools/setup.sh draws over the lines of the block (BANANA_DRAWN, the header
-# included). The cursor and autowrap come back in case it never starts, and it gets the terminal
-# as stdin, stdout and stderr again. stdin comes in a second exec: when /dev/tty cannot be opened,
-# a failed redirection undoes the whole exec, and stdout would stay in the record.
+# included). The cursor, autowrap and the echo of keys come back in case it never starts, and it
+# gets the terminal as stdin, stdout and stderr again. stdin comes in a second exec: when /dev/tty
+# cannot be opened, a failed redirection undoes the whole exec, and stdout would stay in the record.
 #
 # The starter waits for tools/setup.sh instead of an exec, so that it removes the downloaded copy
 # when the run ends. tools/setup.sh draws the end of the block and every stop, so the starter's
@@ -1065,6 +1098,7 @@ step "Handing over to the setup script of $repo"
 export BANANA_DRAWN=$ui_drawn
 rm -rf "${work:?}"
 work=""
+ui_keys_on
 if [ -n "$ui_live" ]; then
 	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
 	exec >&7 2>&7 7>&-
