@@ -28,10 +28,11 @@ script=""
 unset BANANA_TOKEN_IGNORED
 
 # ----- the banana look ---------------------------------------------------------------------------
-# In a terminal a run is one block drawn in place under the prompt: an empty line, the header
-# "◆  banana <mode>", an empty line, one row per phase with its notes under it, an empty line, and
-# at the end a footer. The rules of the look (grid, glyphs, colours, words) are in the resolution
-# of "Build the banana look as a demo" (Super-Banana-Studios/claude-plugins#73). The starter
+# In a terminal a run is one block drawn in place under the prompt: an empty line, the header (a
+# small banana with what the run does next to it), an empty line, one row per phase with its notes
+# under it, an empty line, and at the end a footer. The rules of the look (grid, glyphs, colours,
+# words) are in the resolutions of "Build the banana look as a demo" and "The banana header says
+# what the run does, with a small banana" (Super-Banana-Studios/claude-plugins#73, #91). The starter
 # (super-banana-studios.github.io, setup.sh) draws the block first and carries a copy of these
 # functions: each file is downloaded alone. With no terminal (a file, a pipe) they draw nothing.
 # Bash 3.2: no ${x,,}, declare -A, mapfile, negative indexes, local -, or read -t with fractions.
@@ -98,11 +99,16 @@ ui_init() {
 		# The classic Windows console may not draw SGR 2: its dim is dark grey there.
 		case "${OSTYPE:-}" in msys* | cygwin*) [ -n "$ui_unicode" ] || c_dim="${ESC}[90m" ;; esac
 	fi
+	ui_draws_art=""
+	if [ -n "$c_rst" ] && [ -n "$ui_unicode" ] && [ "$ui_depth" -ge 256 ]; then ui_draws_art=1; fi
 
+	# The grid: the glyph of a row at column 0, under the start of the prompt; labels, the footer
+	# and lines under it at 2; details and notes under a row at 12.
 	ui_label_w=8 ui_bar_w=20 ui_slow=10
 	ui_spaces="                                        "
-	ui_col5="     " ui_col15="               "
+	ui_col_text="  " ui_col_note="            "
 	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_hook="" ui_partial="" ui_reading=""
+	ui_head_off=""
 	ui_tty=""
 	ui_head="" ui_foot="" ui_foot_tail="" ui_foot_colour="" ui_foot_notes=""
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
@@ -278,15 +284,100 @@ ui_clock() {
 	ui_time="$((s / 60)):$((s % 60 / 10))$((s % 10))"
 }
 
-ui_head_row() {
-	local first=${ui_head%% *} rest=""
-	[ "$first" = "$ui_head" ] || rest=" ${ui_head#* }"
+# The colour of one pixel of the banana: K the cut end of the stem, S the stem, Y the skin, L its
+# light, D its shade, T the tip. Anything else is empty.
+ui_pixel() {
+	case "$1" in
+		K) ui_px=58 ;;
+		S) ui_px=100 ;;
+		Y) ui_px=178 ;;
+		L) ui_px=220 ;;
+		D) ui_px=136 ;;
+		T) ui_px=94 ;;
+		*) ui_px="" ;;
+	esac
+}
+
+# One line of the banana from two rows of pixels. A cell of one colour is a space on that
+# background, which every terminal fills edge to edge; a cell of two colours is an upper half
+# block on the lower colour; a cell with one half empty is a half block on the terminal's own
+# background.
+ui_banana_line() {
+	local top=$1 bottom=$2 j=0 a b
+	ui_art_line=""
+	while [ "$j" -lt "${#top}" ]; do
+		ui_pixel "${top:j:1}"
+		a=$ui_px
+		ui_pixel "${bottom:j:1}"
+		b=$ui_px
+		if [ -z "$a$b" ]; then
+			ui_art_line="$ui_art_line "
+		elif [ -z "$b" ]; then
+			ui_art_line="$ui_art_line${ESC}[38;5;${a}m▀${ESC}[0m"
+		elif [ -z "$a" ]; then
+			ui_art_line="$ui_art_line${ESC}[38;5;${b}m▄${ESC}[0m"
+		elif [ "$a" = "$b" ]; then
+			ui_art_line="$ui_art_line${ESC}[48;5;${a}m ${ESC}[0m"
+		else
+			ui_art_line="$ui_art_line${ESC}[38;5;${a};48;5;${b}m▀${ESC}[0m"
+		fi
+		j=$((j + 1))
+	done
+}
+
+# The banana of the header, lying on its side: 20 columns and three lines, six rows of pixels.
+ui_banana() {
+	ui_banana_line \
+		"KS.................." \
+		".SS...............YT"
+	ui_art=("$ui_art_line")
+	ui_banana_line \
+		".YYY............YYY." \
+		"..DYYLLLLLLLLLLLYYD."
+	ui_art+=("$ui_art_line")
+	ui_banana_line \
+		"...DDYYYYYYYYYYDD..." \
+		"......DDDDDDD......."
+	ui_art+=("$ui_art_line")
+}
+
+# The header: the banana, with "banana" and what the run does two columns right of it; words that
+# do not fit on the second line go on in the third. In a window under 41 columns, where the banana
+# cannot be drawn (no colour, the ASCII set, fewer than 256 colours), and with no terminal, it is
+# one line: the header glyph, "banana" in the label column, what the run does.
+ui_head_rows() {
+	local room words rest=""
+	if [ -n "$ui_live" ] && [ -n "$ui_draws_art" ] && [ "$ui_row_w" -ge 40 ]; then
+		room=$((ui_row_w - 22)) words=$ui_head
+		if [ "${#words}" -gt "$room" ]; then
+			words=${ui_head:0:$((room + 1))}
+			words=${words% *}
+			[ "${#words}" -le "$room" ] || words=${ui_head:0:room}
+			rest=${ui_head:${#words}}
+			rest=${rest# }
+		fi
+		ui_line="" ui_room=$ui_row_w
+		ui_seg "" "${ui_art[0]}" 20
+		ui_seg "" "  "
+		ui_seg "$c_bold" "banana"
+		ui_rows+=("$ui_line")
+		ui_line="" ui_room=$ui_row_w
+		ui_seg "" "${ui_art[1]}" 20
+		ui_seg "" "  $words"
+		ui_rows+=("$ui_line")
+		ui_line="" ui_room=$ui_row_w
+		ui_seg "" "${ui_art[2]}" 20
+		[ -z "$rest" ] || ui_seg "" "  $rest"
+		ui_rows+=("$ui_line")
+		return 0
+	fi
 	ui_line="" ui_room=$ui_row_w
-	ui_seg "" "  "
 	ui_seg "$c_acc" "$g_head" 1
-	ui_seg "" "  "
-	ui_seg "$c_bold" "$first"
-	ui_seg "" "$rest"
+	ui_seg "" " "
+	ui_seg "$c_bold" "banana"
+	ui_seg "$c_dim" " $g_dot "
+	ui_seg "" "$ui_head"
+	ui_rows+=("$ui_line")
 }
 
 ui_row() {
@@ -301,9 +392,8 @@ ui_row() {
 		*) glyph=$g_bad gc=$c_bad lc="" dc="" ;;
 	esac
 	ui_pad "${ui_p_label[i]}" "$ui_label_w"
-	ui_seg "" "  "
 	ui_seg "$gc" "$glyph" 1
-	ui_seg "" "  "
+	ui_seg "" " "
 	ui_seg "$lc" "$ui_padded"
 	ui_seg "" "  "
 	slow=0
@@ -397,12 +487,13 @@ ui_notes_of() {
 # line, and at the end the footer and an empty line.
 ui_build() {
 	local i=0
-	ui_head_row
-	ui_rows=("" "$ui_line" "")
+	ui_rows=("")
+	ui_head_rows
+	ui_rows+=("")
 	while [ "$i" -lt "${#ui_p_label[@]}" ]; do
 		ui_row "$i"
 		ui_rows+=("$ui_line")
-		ui_notes_of "${ui_p_notes[i]}" "$ui_col15"
+		ui_notes_of "${ui_p_notes[i]}" "$ui_col_note"
 		i=$((i + 1))
 	done
 	ui_rows+=("")
@@ -411,7 +502,7 @@ ui_build() {
 
 ui_foot_rows() {
 	ui_line="" ui_room=$ui_row_w
-	ui_seg "" "$ui_col5$ui_foot"
+	ui_seg "" "$ui_col_text$ui_foot"
 	if [ -n "$ui_foot_tail" ]; then
 		if [ $((3 + ${#ui_foot_tail})) -le "$ui_room" ]; then
 			ui_seg "$c_dim" " $g_dot "
@@ -419,12 +510,12 @@ ui_foot_rows() {
 			ui_rows+=("$ui_line")
 		else
 			ui_rows+=("$ui_line")
-			ui_wrap "$ui_foot_tail" "$ui_col5" "$ui_foot_colour"
+			ui_wrap "$ui_foot_tail" "$ui_col_text" "$ui_foot_colour"
 		fi
 	else
 		ui_rows+=("$ui_line")
 	fi
-	[ -z "$ui_foot_notes" ] || ui_notes_of "$ui_foot_notes" "$ui_col5"
+	[ -z "$ui_foot_notes" ] || ui_notes_of "$ui_foot_notes" "$ui_col_text"
 	ui_rows+=("")
 }
 
@@ -461,11 +552,33 @@ ui_draw() {
 
 # ----- what the script calls ----------------------------------------------------------------------
 
-# Starts the screen of "banana <mode>". The header is part of the block. When the starter has
-# drawn the block, it hands over the number of lines it drew in BANANA_DRAWN, and this draws over
-# them.
+# Starts the screen of "banana <mode> [project]": first (the setup line run by hand), update, get,
+# open, or nothing for the usage; an update with a project is the one that runs before banana open
+# opens it. The header says what the run does, never the command the person has just typed; a
+# project given as a URL or a folder is named by its last part. The header is part of the block.
+# When the starter has drawn the block, it hands over the number of lines it drew in BANANA_DRAWN,
+# and this draws over them.
 ui_begin() {
-	ui_head=$*
+	local name=${2:-}
+	name=${name%/}
+	name=${name##*/}
+	name=${name%.git}
+	case "${1:-}" in
+		first) ui_head="setting up this computer for the studio" ;;
+		update) ui_head="updating your tools and projects" ;;
+		get) ui_head="the studio projects you can get" ;;
+		open) ui_head="the projects you can open in Unity" ;;
+		*) ui_head="gets studio projects and keeps them up to date" ;;
+	esac
+	if [ -n "$name" ]; then
+		case "$1" in
+			update) ui_head="updating first, then opening $name" ;;
+			get) ui_head="getting $name ready to open" ;;
+			open) ui_head="opening $name in Unity" ;;
+		esac
+	fi
+	ui_art=()
+	[ -z "$ui_draws_art" ] || ui_banana
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
 	ui_foot="" ui_foot_tail="" ui_foot_notes="" ui_cur=0 ui_bar=""
 	ui_drawn=0
@@ -819,14 +932,17 @@ fi
 log "----- the starter started on $kernel $machine: setup.sh $repo${branch:+ --branch $branch}${checkout:+ --path $checkout}"
 
 # The rows of the mode banana runs in: BANANA_MODE and BANANA_PROJECT come from the banana command,
-# and the setup line itself sets neither, which is an update. banana get with no project shows the
-# list of projects, which has one row.
+# and the setup line itself sets neither, which is an update whose header says that it sets this
+# computer up. banana open names in BANANA_OPENING the project it opens after an update. banana get
+# with no project shows the list of projects, which has one row.
 first_phase=Tools
 first_since=0
 if [ -n "$ui_live" ]; then
 	mode=$(printf '%s' "${BANANA_MODE:-update}" | tr '[:upper:]' '[:lower:]')
 	project=${BANANA_PROJECT:-}
-	ui_begin "banana $mode${project:+ $project}"
+	head_mode=$mode
+	[ -n "${BANANA_MODE:-}" ] || head_mode=first
+	ui_begin "$head_mode" "${BANANA_OPENING:-$project}"
 	if [ "$mode" = get ] && [ -z "$project" ]; then
 		first_phase=Projects
 		ui_phases Projects
