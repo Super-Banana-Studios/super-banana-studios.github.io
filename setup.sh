@@ -699,6 +699,7 @@ ui_init() {
 	ui_live="" ui_color="" ui_unicode=1
 	if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then ui_live=1; fi
 	exec 7>&1
+	ui_term_name
 	case "${OSTYPE:-}" in
 		msys* | cygwin*)
 			[ -n "${WT_SESSION:-}" ] || [ "${TERM_PROGRAM:-}" = vscode ] || [ "${TERM_PROGRAM:-}" = mintty ] || ui_unicode=""
@@ -819,14 +820,41 @@ ui_widths() {
 	ui_text_w=$ui_row_w ui_foot_w=$ui_inner
 }
 
+# The terminal by its own name, such as /dev/ttys003 on a Mac or /dev/pts/3 on Linux, in ui_term:
+# ui_prompt gives it to the tool, and the starter hands it to tools/setup.sh as stdin. Claude Code
+# on a Mac cannot read a terminal opened as /dev/tty: Bun's kqueue refuses it, "EINVAL: invalid
+# argument, kqueue", and `claude auth login` ends at once (Claude Code 2.1.337, 2026-12-04). The
+# name comes from stdin, else from the window's output (fd 7), else from ps; /dev/tty is left only
+# when none gives one, and on Windows.
+ui_term_name() {
+	local t
+	ui_term=/dev/tty
+	case "${OSTYPE:-}" in msys* | cygwin*) return 0 ;; esac
+	t=$(tty 2>/dev/null)
+	case "$t" in /dev/tty | "" | "not a tty") t=$(tty 2>/dev/null <&7) ;; esac
+	case "$t" in
+		/dev/tty | "" | "not a tty")
+			t=$(ps -o tty= -p $$ 2>/dev/null)
+			t=/dev/${t// /}
+			;;
+	esac
+	if [ -c "$t" ] && { : <"$t"; } 2>/dev/null; then ui_term=$t; fi
+}
+
+# bash 3.2 sets its signal handlers with no SA_RESTART, so a resize (WINCH) or a job that ends
+# (CHLD) during a write to the terminal fails the write: "printf: write error: Interrupted system
+# call". A frame cut that way is drawn again whole (ui_render); anything else is written again, at
+# most twice. A sequence cut in the middle is ended by the ESC of the next one.
+ui_out() { printf '%s' "$1" >&7 2>/dev/null || printf '%s' "$1" >&7 2>/dev/null || printf '%s' "$1" >&7; }
+
 ui_restore() {
 	ui_keys_on
 	[ -n "$ui_live" ] || return 0
 	if [ -n "$ui_alt" ]; then
-		printf '%s' "${ESC}[r${ESC}[?1049l" >&7
+		ui_out "${ESC}[r${ESC}[?1049l"
 		ui_alt="" ui_drawn=$ui_kept
 	fi
-	printf '%s' "${ESC}[0m${ESC}[?7h${ESC}[?25h" >&7
+	ui_out "${ESC}[0m${ESC}[?7h${ESC}[?25h"
 }
 
 # Keys typed while the block is drawn would echo into it, and an Enter would push it down, so the
@@ -1224,7 +1252,9 @@ ui_foot_rows() {
 # frame that adds no line holds no newline and leaves in one write; whatever is left below
 # cleared. Mode 2026 asks the terminal to show the frame at once; others ignore it. In a window
 # shorter than the block, the top of the block has scrolled away and the cursor cannot go up to
-# it: the frame starts at the first row still on the screen.
+# it: the frame starts at the first row still on the screen. A frame whose write a signal cut
+# (ui_out) left the cursor where nobody knows: the next one starts again on a clean screen, as
+# after a resize.
 ui_render() {
 	local out="${ESC}[?2026h${ESC}[?7l" up=$ui_drawn i n=0
 	[ "$up" -le $((ui_h - 1)) ] || up=$((ui_h - 1))
@@ -1239,7 +1269,7 @@ ui_render() {
 		fi
 		i=$((i + 1)) n=$((n + 1))
 	done
-	printf '%s' "$out$CR${ESC}[J${ESC}[?2026l" >&7
+	printf '%s' "$out$CR${ESC}[J${ESC}[?2026l" >&7 2>/dev/null || ui_resized=1
 	ui_drawn=${#ui_rows[@]}
 }
 
@@ -1252,12 +1282,12 @@ ui_resize() {
 	if [ -n "$ui_resized" ]; then
 		ui_resized="" ui_small="" ui_drawn=0
 		ui_cols
-		[ -n "$ui_alt" ] || printf '%s' "${ESC}[H${ESC}[2J" >&7
+		[ -n "$ui_alt" ] || ui_out "${ESC}[H${ESC}[2J"
 		if [ "$ui_w" -lt 40 ] || [ "$ui_h" -lt 21 ]; then
 			ui_small=1
 			sep=" "
 			[ "$ui_w" -ge 42 ] || sep=$CR$NL
-			printf '%s' "make the terminal bigger:${sep}40 x 21 at least" >&7
+			ui_out "make the terminal bigger:${sep}40 x 21 at least"
 		fi
 	fi
 	[ -z "$ui_small" ]
@@ -1308,7 +1338,7 @@ ui_begin() {
 		*) ui_drawn=$BANANA_DRAWN ;;
 	esac
 	unset BANANA_DRAWN
-	[ -z "$ui_live" ] || printf '%s' "${ESC}[?25l${ESC}[?7l" >&7
+	[ -z "$ui_live" ] || ui_out "${ESC}[?25l${ESC}[?7l"
 }
 
 # The phases, all still to come. Drawn by the first ui_phase, so a hand-over does not flash.
@@ -1385,7 +1415,8 @@ ui_finish() {
 	}
 	if [ "${ui_foot%% *}" = Stopped ]; then ui_down=1 ui_speed=0; else ui_land; fi
 	ui_draw
-	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
+	[ -z "$ui_resized" ] || ui_draw
+	ui_out "${ESC}[?7h${ESC}[?25h"
 }
 
 # With no terminal the window is plain lines, each printed once: the header and an empty line
@@ -1531,7 +1562,7 @@ ui_watch() {
 # a short scroll region breaks: what to do on line 1, a rule under it, and the rest of the screen
 # to the tool. A resize while the tool runs is drawn after it. Afterwards the screen comes back as
 # it was, and the rows go on. With the output in a file or a pipe: the lines of what to do, then
-# the tool, on the terminal (/dev/tty), as sudo, git and ssh ask there; the file gets neither, and
+# the tool, on the terminal (ui_term), as sudo, git and ssh ask there; the file gets neither, and
 # gh, which asks only when its output is a terminal, still asks. With no terminal at all (CI, cron)
 # nobody could answer, so the run stops at once instead of waiting. A tool that asks on the desktop
 # ($1 "desktop", the Windows approval prompt) needs no terminal: with none it runs as ui_run does.
@@ -1542,21 +1573,21 @@ ui_prompt() {
 		desktop) desktop=1 && shift ;;
 	esac
 	[ -n "$ui_live" ] || {
-		if ! { : </dev/tty; } 2>/dev/null && [ -n "$desktop" ]; then
+		if ! { : <"$ui_term"; } 2>/dev/null && [ -n "$desktop" ]; then
 			ui_run "$@" </dev/null
 			rc=$?
 			ui_p_notes[ui_cur]=""
 			return "$rc"
 		fi
-		if ! { : </dev/tty; } 2>/dev/null; then
+		if ! { : <"$ui_term"; } 2>/dev/null; then
 			printf 'STOPPED: %s needs a terminal to ask in, and this run has none.\n' "$1" >>"$ui_log"
 			ui_p_notes[ui_cur]=""
 			ui_stop "needs a terminal" "This step asks you something, and this run has no terminal to ask in. Run the same command in a terminal window."
 			exit 1
 		fi
 		ui_foot_rows
-		[ "$ui_foot_acts" -eq 0 ] || printf '%s\n' "${ui_foot_lines[@]:0:ui_foot_acts}" >/dev/tty
-		"$@" </dev/tty >/dev/tty 2>&1
+		[ "$ui_foot_acts" -eq 0 ] || printf '%s\n' "${ui_foot_lines[@]:0:ui_foot_acts}" >"$ui_term"
+		"$@" <"$ui_term" >"$ui_term" 2>&1
 		rc=$?
 		ui_p_notes[ui_cur]=""
 		return "$rc"
@@ -1564,7 +1595,7 @@ ui_prompt() {
 	ui_kept=$ui_drawn
 	ui_p_state[ui_cur]=ask
 	ui_alt=1
-	printf '%s' "${ESC}[?1049h${ESC}[H${ESC}[2J" >&7
+	ui_out "${ESC}[?1049h${ESC}[H${ESC}[2J"
 	ui_drawn=0
 	if [ -n "$full" ]; then
 		[ -z "$ui_resized" ] || { ui_resized=""; ui_cols; }
@@ -1576,14 +1607,14 @@ ui_prompt() {
 		ui_draw
 		k=$((16 + ui_foot_acts))
 		[ "$ui_foot_acts" -gt 0 ] || k=17
-		printf '%s' "${ESC}[$k;${ui_h}r${ESC}[$k;1H${ESC}[J" >&7
+		ui_out "${ESC}[$k;${ui_h}r${ESC}[$k;1H${ESC}[J"
 	fi
-	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
+	ui_out "${ESC}[?7h${ESC}[?25h"
 	ui_keys_on
-	"$@" </dev/tty >&7 2>&7
+	"$@" <"$ui_term" >&7 2>&7
 	rc=$?
 	ui_keys_off
-	printf '%s' "${ESC}[r${ESC}[?1049l${ESC}[?25l${ESC}[?7l" >&7
+	ui_out "${ESC}[r${ESC}[?1049l${ESC}[?25l${ESC}[?7l"
 	ui_alt=""
 	ui_drawn=$ui_kept
 	ui_p_state[ui_cur]=busy ui_p_notes[ui_cur]=""
@@ -1785,9 +1816,13 @@ accounts_row() {
 	fi
 }
 
+# After the GitHub sign-in, $1 "GitHub signed in": the Sign-in row keeps it while it waits, and
+# tools/setup.sh keeps it there too (BANANA_SIGNED_IN), until its own Sign-in phase signs in to
+# Claude and Unity in that row. So the hand-over does not look like a fresh start.
 first_row_again() {
 	if [ "$first_phase" = Apps ]; then
-		ui_p_state[ui_cur]=wait ui_p_detail[ui_cur]=""
+		ui_p_state[ui_cur]=wait ui_p_detail[ui_cur]=${1:-}
+		[ -z "${1:-}" ] || export BANANA_SIGNED_IN=github
 		ui_phase Apps checking
 		ui_since=$first_since
 	else
@@ -1966,7 +2001,7 @@ else
 	# --expiring=false keeps the default token and hides gh's tip about --expiring above the code.
 	ui_prompt gh auth login --hostname github.com --web --git-protocol https --expiring=false ||
 		fail "The GitHub sign-in did not finish, so nothing further can be downloaded." "GitHub sign-in failed"
-	first_row_again
+	first_row_again "GitHub signed in"
 fi
 ui_run gh auth setup-git --hostname github.com || fail "git could not be pointed at your GitHub sign-in." "git setup failed"
 
@@ -2010,9 +2045,10 @@ set -- "$repo"
 
 # The hand-over: the banana lands on its first frame, and tools/setup.sh draws over the 20 lines of
 # the window (BANANA_DRAWN). The cursor, autowrap and the echo of keys come back in case it never
-# starts, and it gets the terminal as stdin, stdout and stderr again. stdin comes in a second exec:
-# when /dev/tty cannot be opened, a failed redirection undoes the whole exec, and stdout would stay
-# in the record.
+# starts, and it gets the terminal as stdout and stderr again, and as stdin by its own name
+# (ui_term): Claude Code on a Mac cannot read a stdin opened as /dev/tty. stdin comes in a second
+# exec: when the terminal cannot be opened, a failed redirection undoes the whole exec, and stdout
+# would stay in the record.
 #
 # The starter waits for tools/setup.sh instead of an exec, so that it removes the downloaded copy
 # when the run ends. tools/setup.sh draws the end of the block and every stop, so the starter's
@@ -2025,9 +2061,9 @@ rm -rf "${work:?}"
 work=""
 ui_keys_on
 if [ -n "$ui_live" ]; then
-	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
+	ui_out "${ESC}[?7h${ESC}[?25h"
 	exec >&7 2>&7 7>&-
-	exec </dev/tty
+	exec <"$ui_term"
 else
 	exec 7>&-
 fi
