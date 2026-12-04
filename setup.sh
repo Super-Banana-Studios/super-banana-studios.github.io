@@ -10,7 +10,7 @@
 # frozen: published lines are never reissued, so a new argument can only be optional.
 #
 # For Super-Banana-Studios/setup in a terminal, the starter draws the first frame of the banana
-# look: the header and the rows of the run, with Tools working on "starting" while it checks the
+# look: the header and the rows of the run, with Apps working on "checking" while it checks the
 # machine and the GitHub sign-in. tools/setup.sh draws over the same block (BANANA_DRAWN). Any
 # other repository, or no terminal, gets the plain lines of the setup line run by hand.
 
@@ -575,14 +575,14 @@ ui_begin() {
 	name=${name%.git}
 	case "${1:-}" in
 		first) ui_head="setting up this computer for the studio" ;;
-		update) ui_head="updating your tools and projects" ;;
-		get) ui_head="the studio projects you can get" ;;
-		open) ui_head="the projects you can open in Unity" ;;
-		*) ui_head="gets studio projects and keeps them up to date" ;;
+		update) ui_head="freshening up your apps and games" ;;
+		get) ui_head="lining up the studio projects you can get" ;;
+		open) ui_head="lining up the projects you can open in Unity" ;;
+		*) ui_head="showing off its tricks" ;;
 	esac
 	if [ -n "$name" ]; then
 		case "$1" in
-			update) ui_head="updating first, then opening $name" ;;
+			update) ui_head="freshening up first, then opening $name" ;;
 			get) ui_head="getting $name ready to open" ;;
 			open) ui_head="opening $name in Unity" ;;
 		esac
@@ -945,7 +945,7 @@ log "----- the starter started on $kernel $machine: setup.sh $repo${branch:+ --b
 # and the setup line itself sets neither, which is an update whose header says that it sets this
 # computer up. banana open names in BANANA_OPENING the project it opens after an update. banana get
 # with no project shows the list of projects, which has one row.
-first_phase=Tools
+first_phase=Apps
 first_since=0
 if [ -n "$ui_live" ]; then
 	mode=$(printf '%s' "${BANANA_MODE:-update}" | tr '[:upper:]' '[:lower:]')
@@ -954,35 +954,35 @@ if [ -n "$ui_live" ]; then
 	[ -n "${BANANA_MODE:-}" ] || head_mode=first
 	ui_begin "$head_mode" "${BANANA_OPENING:-$project}"
 	if [ "$mode" = get ] && [ -z "$project" ]; then
-		first_phase=Projects
-		ui_phases Projects
+		first_phase=Games
+		ui_phases Games
 	elif [ "$mode" = get ]; then
-		ui_phases Tools Accounts Download Plugins Unity
+		ui_phases Apps Sign-in Download AI Editors
 	else
-		ui_phases Tools Accounts Projects Plugins Unity
+		ui_phases Apps Sign-in Games AI Editors
 	fi
-	ui_phase "$first_phase" starting
+	ui_phase "$first_phase" checking
 fi
 
-# The GitHub sign-in and the access stop belong to the Accounts row. While Accounts is the current
-# row, Tools waits again. The list of projects has only its one row, which shows them itself.
+# The GitHub sign-in and the access stop belong to the Sign-in row. While Sign-in is the current
+# row, Apps waits again. The list of projects has only its one row, which shows them itself.
 accounts_row() {
-	if [ "$first_phase" = Tools ]; then
+	if [ "$first_phase" = Apps ]; then
 		first_since=$ui_since
 		ui_p_state[ui_cur]=wait ui_p_detail[ui_cur]=""
-		ui_phase Accounts "$1"
+		ui_phase Sign-in "$1"
 	else
 		ui_doing "$1"
 	fi
 }
 
 first_row_again() {
-	if [ "$first_phase" = Tools ]; then
+	if [ "$first_phase" = Apps ]; then
 		ui_p_state[ui_cur]=wait ui_p_detail[ui_cur]=""
-		ui_phase Tools starting
+		ui_phase Apps checking
 		ui_since=$first_since
 	else
-		ui_doing starting
+		ui_doing checking
 	fi
 }
 
@@ -1031,7 +1031,7 @@ if [ "$os" = macos ]; then
 		fi
 		ui_prompt install_homebrew ||
 			fail "Homebrew did not install, so git, git-lfs and gh cannot be installed either."
-		[ -z "$ui_live" ] || ui_doing starting
+		[ -z "$ui_live" ] || ui_doing checking
 	fi
 	[ -x /opt/homebrew/bin/brew ] || fail "Homebrew is not at /opt/homebrew/bin/brew after installing it."
 	eval "$(/opt/homebrew/bin/brew shellenv)"
@@ -1057,7 +1057,7 @@ ask_password() {
 	ui_act "Type the password you use to unlock this computer. It stays hidden while you type."
 	ui_prompt sudo -v ||
 		fail "The password was not accepted. Run banana again and type the password you use to unlock this computer."
-	ui_doing starting
+	ui_doing checking
 }
 
 as_root() {
@@ -1118,7 +1118,7 @@ step "Checking the GitHub sign-in"
 # the access check below fail on an account that can read the repository. The project's own
 # script drops the two the same way, but this step runs first, so it has to do it too; exec
 # below carries the cleared environment on. With the look, the screen says nothing here:
-# BANANA_TOKEN_IGNORED tells tools/setup.sh to say it in its Accounts row, with the profile file
+# BANANA_TOKEN_IGNORED tells tools/setup.sh to say it in its Sign-in row, with the profile file
 # that sets the token, or "-" when none was found.
 if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; then
 	unset GH_TOKEN GITHUB_TOKEN
@@ -1171,7 +1171,7 @@ else
 	say "then shows a code and waits for Enter. Enter opens the browser: sign in with your GitHub"
 	say "account there, type the code, then come back here."
 	if [ -n "$ui_live" ]; then
-		accounts_row "signing in to GitHub"
+		accounts_row "your GitHub account"
 		ui_act "Answer Y, then press Enter. Your browser opens: sign in and type the code shown below, then come back here."
 	fi
 	ui_prompt gh auth login --hostname github.com --web --git-protocol https ||
