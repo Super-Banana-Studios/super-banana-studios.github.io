@@ -84,21 +84,8 @@ ui_init() {
 	fi
 	g_bad=× g_warn=! g_wait=· g_ask=? g_arrow=→
 
-	# Two yellows of one banana: 178 for what only decorates (the header glyph, the spinner, the
-	# bar), bold 172 for what asks to be looked at (!, ?, →), which must read on white too.
 	c_acc="" c_look="" c_ok="" c_bad="" c_dim="" c_bold="" c_rst=""
-	if [ -n "$ui_live" ] && [ -z "${NO_COLOR:-}" ]; then
-		c_rst="${ESC}[0m" c_dim="${ESC}[2m" c_bold="${ESC}[1m"
-		ui_depth=$(tput colors 2>/dev/null)
-		case "$ui_depth" in '' | *[!0-9]* | 0) ui_depth=256 ;; esac
-		if [ "${TERM:-}" = linux ] || [ "$ui_depth" -lt 256 ]; then
-			c_acc="${ESC}[1;33m" c_look="${ESC}[1;33m" c_ok="${ESC}[32m" c_bad="${ESC}[1;31m"
-		else
-			c_acc="${ESC}[38;5;178m" c_look="${ESC}[1;38;5;172m" c_ok="${ESC}[38;5;71m" c_bad="${ESC}[1;38;5;167m"
-		fi
-		# The classic Windows console may not draw SGR 2: its dim is dark grey there.
-		case "${OSTYPE:-}" in msys* | cygwin*) [ -n "$ui_unicode" ] || c_dim="${ESC}[90m" ;; esac
-	fi
+	[ -z "$ui_live" ] || [ -n "${NO_COLOR:-}" ] || ui_colours
 	ui_draws_art=""
 	if [ -n "$c_rst" ] && [ -n "$ui_unicode" ] && [ "$ui_depth" -ge 256 ]; then ui_draws_art=1; fi
 
@@ -122,6 +109,27 @@ ui_init() {
 		ui_widths
 	fi
 	[ -z "$ui_live" ] || trap 'ui_resized=1' WINCH
+}
+
+# Two yellows of one banana: 178 for what only decorates (the header glyph, the spinner, the bar),
+# bold 172 for what asks to be looked at (!, ?, →), which must read on white too. What steps back
+# (details, descriptions, rows still to come) is grey 244, not SGR 2: SGR 2 dims the text colour,
+# and the dark text of a light theme stays as dark (foot). Of the greys, 244 reads best on both
+# light and dark themes. Under 256 colours it stays SGR 2, never 90: some themes (Solarized dark)
+# make 90 the colour of their background.
+ui_colours() {
+	c_rst="${ESC}[0m" c_dim="${ESC}[2m" c_bold="${ESC}[1m"
+	ui_depth=$(tput colors 2>/dev/null)
+	case "$ui_depth" in '' | *[!0-9]* | 0) ui_depth=256 ;; esac
+	if [ "${TERM:-}" = linux ] || [ "$ui_depth" -lt 256 ]; then
+		c_acc="${ESC}[1;33m" c_look="${ESC}[1;33m" c_ok="${ESC}[32m" c_bad="${ESC}[1;31m"
+	else
+		c_acc="${ESC}[38;5;178m" c_look="${ESC}[1;38;5;172m" c_ok="${ESC}[38;5;71m" c_bad="${ESC}[1;38;5;167m"
+		c_dim="${ESC}[38;5;244m"
+	fi
+	# With the ASCII set on Windows, as on the classic console, which may draw neither SGR 2 nor
+	# 256 colours, the grey is 90.
+	case "${OSTYPE:-}" in msys* | cygwin*) [ -n "$ui_unicode" ] || c_dim="${ESC}[90m" ;; esac
 }
 
 ui_cols() {
