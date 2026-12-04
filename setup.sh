@@ -1238,15 +1238,19 @@ ui_render() {
 
 # A resize re-wraps the lines already on the screen, so going up by the count of lines drawn
 # misses: the window starts again at the top of a clean screen. In a terminal made smaller than
-# 40 x 21 the screen holds one line instead, until it grows. False while it is too small.
+# 40 x 21 the screen holds one line instead (two under 42 columns), until it grows. False while it
+# is too small.
 ui_resize() {
+	local sep
 	if [ -n "$ui_resized" ]; then
 		ui_resized="" ui_small="" ui_drawn=0
 		ui_cols
 		[ -n "$ui_alt" ] || printf '%s' "${ESC}[H${ESC}[2J" >&7
 		if [ "$ui_w" -lt 40 ] || [ "$ui_h" -lt 21 ]; then
 			ui_small=1
-			printf '%s' "${ESC}[?7hmake the terminal bigger: 40 x 21 at least${ESC}[?7l" >&7
+			sep=" "
+			[ "$ui_w" -ge 42 ] || sep=$CR$NL
+			printf '%s' "make the terminal bigger:${sep}40 x 21 at least" >&7
 		fi
 	fi
 	[ -z "$ui_small" ]
