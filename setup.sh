@@ -1265,7 +1265,7 @@ ui_begin() {
 	fi
 	ui_pose=0 ui_speed=0 ui_busy=0 ui_down="" ui_t0=$SECONDS ui_foot_lines=()
 	ui_p_label=() ui_p_state=() ui_p_detail=() ui_p_notes=()
-	ui_foot="" ui_foot_tail="" ui_foot_notes="" ui_cur=0 ui_bar=""
+	ui_rows=() ui_foot="" ui_foot_tail="" ui_foot_notes="" ui_cur=0 ui_bar=""
 	ui_drawn=0
 	case "${BANANA_DRAWN:-}" in
 		'' | *[!0-9]*) ;;
