@@ -987,7 +987,7 @@ first_row_again() {
 }
 
 unsupported() {
-	fail "This line supports Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is $*."
+	fail "This line supports Windows 10 version 21H1 or newer and Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is $*."
 }
 
 log "==> Checking this machine"

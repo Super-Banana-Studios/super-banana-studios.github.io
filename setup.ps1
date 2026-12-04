@@ -15,6 +15,9 @@ param(
 
 $contact = 'Ask Ivan Murashka (@imurashka) or Nikolay (@nternovoy).'
 $starterUrl = 'https://super-banana-studios.github.io/setup.sh'
+$minimumBuild = 19043
+$minimumWinget = [version] '1.6'
+$appInstallerPage = 'https://apps.microsoft.com/detail/9nblggh4nns1'
 
 function Write-Step([string] $text) {
     Write-Host ''
@@ -81,6 +84,16 @@ function Install-WingetPackage([string] $id, [string] $label) {
     }
 }
 
+# "v1.9.25200" -> 1.9.25200; $null when winget gives no version this can read.
+function Get-WingetVersion {
+    try {
+        $text = (winget --version 2>$null | Select-Object -First 1) -replace '^v', '' -replace '[-+].*$', ''
+        return [version] $text
+    } catch {
+        return $null
+    }
+}
+
 function Find-GitBash {
     $candidates = @(
         (Join-Path $env:ProgramFiles 'Git\bin\bash.exe'),
@@ -114,10 +127,17 @@ try {
         throw "`"$Repo`" is not a repository name. It looks like owner/repository, for example my-org/my-project."
     }
 
+    # Build 19043 is Windows 10 21H1: Unity Hub, the Unity editor and the Unity CLI need it or newer.
+    # Every other tool of the line asks for less (winget, Claude Code and Codex 1809, Git for
+    # Windows, gh and Node.js any Windows 10). Windows 11 starts at build 22000.
     $architecture = Get-MachineArchitecture
     $version = [Environment]::OSVersion.Version
-    if ($architecture -ne 'AMD64' -or $version.Build -lt 22000) {
-        throw "This line supports Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is Windows $($version.Major).$($version.Minor) build $($version.Build) ($architecture)."
+    if ($architecture -ne 'AMD64' -or $version.Build -lt $minimumBuild) {
+        $reason = "This line supports Windows 10 version 21H1 or newer and Windows 11 (x64), Macs with Apple Silicon and Linux (x64). Your machine is Windows $($version.Major).$($version.Minor) build $($version.Build) ($architecture)."
+        if ($architecture -eq 'AMD64' -and $version.Major -eq 10) {
+            $reason += ' Update Windows in Settings, Windows Update, to Windows 10 22H2, then run the line again.'
+        }
+        throw $reason
     }
 
     # A window opened before an earlier run installed Git or the GitHub CLI still has the old
@@ -130,10 +150,19 @@ try {
 
     if ($needsGit -or $needsGh) {
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            throw @'
+            throw @"
 Windows cannot find winget, the installer this line uses. On a machine that has just been set up it can take a few minutes to appear after the first sign-in - wait, open a new PowerShell window and run the line again. If it is still missing, run this once and then run the line again:
   Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
-'@
+If that fails too, install App Installer from the Microsoft Store: $appInstallerPage
+"@
+        }
+        # Windows 10 can carry an App Installer from 2021 or 2022 that the Store never updated. A winget
+        # before 1.6 reads a retired source or lacks the flags this line passes, and its install
+        # fails with a message about neither (winget-cli doc/troubleshooting/README.md).
+        $wingetVersion = Get-WingetVersion
+        if ($wingetVersion -and $wingetVersion -lt $minimumWinget) {
+            try { Start-Process 'ms-windows-store://pdp/?productid=9NBLGGH4NNS1' } catch { }
+            throw "winget on this machine is version $wingetVersion, and this line needs $minimumWinget or newer. Update App Installer in the Microsoft Store (the page is opening, or go to $appInstallerPage), then open a new PowerShell window and run the line again."
         }
         Write-Host ''
         Write-Host 'Some of this installs software, which needs administrator rights on this machine.'
