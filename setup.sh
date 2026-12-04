@@ -1008,29 +1008,6 @@ if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; then
 	done
 	[ -z "$ui_live" ] || export BANANA_TOKEN_IGNORED="$token_profile"
 fi
-if ui_run gh auth status --hostname github.com >/dev/null 2>&1; then
-	if [ -n "$ui_live" ]; then
-		log "Already signed in to GitHub."
-	else
-		say "Already signed in as $(gh api user --jq .login 2>/dev/null)."
-	fi
-else
-	say "The GitHub tool asks two things first: whether git may use this sign-in too - answer Y - and"
-	say "then shows a code and waits for Enter. Enter opens the browser: sign in with your GitHub"
-	say "account there, type the code, then come back here."
-	if [ -n "$ui_live" ]; then
-		accounts_row "signing in to GitHub"
-		ui_act "Answer Y, then press Enter. Your browser opens: sign in and type the code shown below, then come back here."
-	fi
-	ui_prompt gh auth login --hostname github.com --web --git-protocol https ||
-		fail "The GitHub sign-in did not finish, so nothing further can be downloaded."
-	[ -z "$ui_live" ] || first_row_again
-fi
-ui_run gh auth setup-git --hostname github.com >/dev/null 2>&1 || fail "git could not be pointed at your GitHub sign-in."
-
-github_login() { gh api user --jq .login >"$work/login"; }
-check_access() { gh repo view "$repo" --json name >/dev/null 2>"$work/access"; }
-
 # A GitHub outage or a rate limit is not a missing access: the person waits and runs it again.
 # $1 what gh printed, $2 what it was doing.
 stop_on_github_down() {
@@ -1046,6 +1023,39 @@ stop_on_github_down() {
 	fi
 	fail "GitHub did not answer $2: it is down or busy for now ($(printf '%s\n' "$1" | head -n 1)). Run $again again in a few minutes."
 }
+
+# In a full GitHub outage gh auth status fails as for a bad sign-in: "The token in keyring is
+# invalid", with no "HTTP 503" that github_down reads. One request with the stored sign-in tells
+# them apart: a bad sign-in gets "Bad credentials (HTTP 401)", no sign-in exit 4, an outage what
+# github_down reads. tools/setup.sh does the same.
+check_sign_in() { gh api user --jq .login >/dev/null 2>"$work/sign-in"; }
+
+if ui_run gh auth status --hostname github.com >/dev/null 2>&1; then
+	if [ -n "$ui_live" ]; then
+		log "Already signed in to GitHub."
+	else
+		say "Already signed in as $(gh api user --jq .login 2>/dev/null)."
+	fi
+else
+	if ! ui_run check_sign_in; then
+		log "gh: $(cat "$work/sign-in" 2>/dev/null)"
+		stop_on_github_down "$(cat "$work/sign-in" 2>/dev/null)" "the check of your GitHub sign-in"
+	fi
+	say "The GitHub tool asks two things first: whether git may use this sign-in too - answer Y - and"
+	say "then shows a code and waits for Enter. Enter opens the browser: sign in with your GitHub"
+	say "account there, type the code, then come back here."
+	if [ -n "$ui_live" ]; then
+		accounts_row "signing in to GitHub"
+		ui_act "Answer Y, then press Enter. Your browser opens: sign in and type the code shown below, then come back here."
+	fi
+	ui_prompt gh auth login --hostname github.com --web --git-protocol https ||
+		fail "The GitHub sign-in did not finish, so nothing further can be downloaded."
+	[ -z "$ui_live" ] || first_row_again
+fi
+ui_run gh auth setup-git --hostname github.com >/dev/null 2>&1 || fail "git could not be pointed at your GitHub sign-in."
+
+github_login() { gh api user --jq .login >"$work/login"; }
+check_access() { gh repo view "$repo" --json name >/dev/null 2>"$work/access"; }
 
 step "Checking access"
 ui_run check_access
