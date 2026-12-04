@@ -5,7 +5,7 @@
 #   /bin/bash -c "$(curl -fsSL https://super-banana-studios.github.io/setup-linux)"
 #
 # A person runs it once. It installs the tools, updates every Super Banana repository it finds on
-# the machine, and writes the command superb-update into ~/.local/bin. superb-update runs this
+# the machine, and writes the command banana into ~/.local/bin. banana update runs this
 # same line, so every later run takes the latest script.
 #
 # The repository whose tools/setup.sh does the work is named here, so the line carries no

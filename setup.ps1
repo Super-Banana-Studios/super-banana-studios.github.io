@@ -1,5 +1,5 @@
 #
-# The Windows entry point of the setup line and of every superb-update run.
+# The Windows entry point of the setup line and of every banana update and banana get run.
 #
 #   & ([scriptblock]::Create((irm https://super-banana-studios.github.io/setup.ps1))) -Repo <owner>/<repo>
 #
@@ -168,7 +168,7 @@ Windows cannot find winget, the installer this line uses. On a machine that has 
         Write-Host "Setup stopped (exit code $LASTEXITCODE). The message above says what to do." -ForegroundColor Red
     }
     else {
-        # The run wrote superb-update and maybe claude into a folder it put on the user PATH. This
+        # The run wrote banana and maybe claude into a folder it put on the user PATH. This
         # window is the person's own, so it picks up that PATH and both commands work here at once.
         $paths = (@([Environment]::GetEnvironmentVariable('Path', 'User'), [Environment]::GetEnvironmentVariable('Path', 'Machine'), $env:Path) -join ';').Split(';')
         $env:Path = ($paths | Where-Object { $_ } | Select-Object -Unique) -join ';'
