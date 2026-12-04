@@ -1026,9 +1026,15 @@ set -- "$repo"
 # included). The cursor and autowrap come back in case it never starts, and it gets the terminal
 # as stdin, stdout and stderr again. stdin comes in a second exec: when /dev/tty cannot be opened,
 # a failed redirection undoes the whole exec, and stdout would stay in the record.
+#
+# The starter waits for tools/setup.sh instead of an exec, so that it removes the downloaded copy
+# when the run ends. tools/setup.sh draws the end of the block and every stop, so the starter's
+# own end is off. The signals get a handler that does nothing: bash runs it only after
+# tools/setup.sh has ended, and a signal ignored with '' would stay ignored in tools/setup.sh too.
 step "Handing over to the setup script of $repo"
 export BANANA_DRAWN=$ui_drawn
 rm -rf "${work:?}"
+work=""
 if [ -n "$ui_live" ]; then
 	printf '%s' "${ESC}[?7h${ESC}[?25h" >&7
 	exec >&7 2>&7 7>&-
@@ -1036,4 +1042,9 @@ if [ -n "$ui_live" ]; then
 else
 	exec 7>&-
 fi
-exec bash "$script" "$@"
+trap - EXIT
+trap : INT TERM HUP
+bash "$script" "$@"
+script_status=$?
+rm -f "${script:?}"
+exit "$script_status"
