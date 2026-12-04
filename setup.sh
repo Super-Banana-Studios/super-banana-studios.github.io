@@ -1591,7 +1591,7 @@ step() { log "==> $*"; }
 
 # Once there are rows, a stop is the current row with a cross and a few words, and what to do: $1
 # the message, $2 the row's words (24 cells at most), and a message of one sentence gets "Run
-# banana again." after it. With no $2, a first sentence of at most 24 characters gives the words
+# $again again." after it. With no $2, a first sentence of at most 24 characters gives the words
 # and the rest of the message what to do; a longer one gives "stopped", and the whole message is
 # what to do.
 fail() {
@@ -1600,7 +1600,7 @@ fail() {
 	if [ "${#ui_p_label[@]}" -gt 0 ]; then
 		log "$CONTACT"
 		if [ -n "$short" ]; then
-			case "$message" in *". "*) ;; *) message="$message Run banana again." ;; esac
+			case "$message" in *". "*) ;; *) message="$message Run $again again." ;; esac
 			ui_stop "$short" "$message"
 			exit 1
 		fi
@@ -1611,7 +1611,7 @@ fail() {
 			rest=${message#*. }
 		fi
 		if [ "${#first}" -le 24 ]; then
-			ui_stop "$first" "${rest:-Run banana again.}"
+			ui_stop "$first" "${rest:-Run $again again.}"
 		else
 			ui_stop "stopped" "$message"
 		fi
@@ -1741,6 +1741,10 @@ mode=$(printf '%s' "${BANANA_MODE:-update}" | tr '[:upper:]' '[:lower:]')
 project=${BANANA_PROJECT:-}
 head_mode=$mode
 [ -n "${BANANA_MODE:-}" ] || head_mode=first
+# What a stop asks the person to run again. A first run has no banana in this shell: the starter
+# has not written it yet, and a new folder on the PATH reaches only a new terminal.
+again="banana $mode${project:+ $project}"
+[ -n "${BANANA_MODE:-}" ] || again="the setup line"
 ui_begin "$head_mode" "${BANANA_OPENING:-$project}"
 if [ "$mode" = get ] && [ -z "$project" ]; then
 	first_phase=Projects
@@ -1839,7 +1843,7 @@ ask_password() {
 	ui_doing "asking for your password"
 	ui_act "? Type the password you use to unlock this computer. It stays hidden."
 	ui_prompt sudo -v ||
-		fail "The password was not accepted. Run banana again and type the password you use to unlock this computer." "password not accepted"
+		fail "The password was not accepted. Run $again again and type the password you use to unlock this computer." "password not accepted"
 	ui_doing checking
 }
 
@@ -1873,7 +1877,7 @@ if [ "$os" = linux ]; then
 		elif command -v dnf >/dev/null 2>&1; then
 			manager=dnf
 		else
-			fail "This Linux has none of pacman, apt or dnf. Install$missing yourself, then run the line again." "no package manager"
+			fail "This Linux has none of pacman, apt or dnf. Install$missing yourself, then run $again again." "no package manager"
 		fi
 		ask_password
 		ui_run "install_with_$manager" || fail "$manager did not install$missing." "$manager failed"
@@ -1917,10 +1921,7 @@ fi
 # A GitHub outage or a rate limit is not a missing access: the person waits and runs it again.
 # $1 what gh printed, $2 what it was doing.
 stop_on_github_down() {
-	local again="the line"
 	github_down "$1" || return 0
-	[ -z "${BANANA_MODE:-}" ] ||
-		again="banana $(printf '%s' "$BANANA_MODE" | tr '[:upper:]' '[:lower:]')${BANANA_PROJECT:+ $BANANA_PROJECT}"
 	log "STOPPED: GitHub did not answer $2: it is down or busy for now ($(printf '%s\n' "$1" | head -n 1))"
 	accounts_row ""
 	ui_stop "GitHub is not answering" "Wait a few minutes, then run $again again."
@@ -1960,7 +1961,7 @@ ui_run check_access
 access=$?
 if [ "$access" -ne 0 ]; then
 	if [ "$access" -eq 4 ]; then
-		fail "You are not signed in to GitHub, so your access to $repo cannot be checked. Run the line again." "not signed in to GitHub"
+		fail "You are not signed in to GitHub, so your access to $repo cannot be checked. Run $again again." "not signed in to GitHub"
 	fi
 	log "gh: $(cat "$work/access" 2>/dev/null)"
 	stop_on_github_down "$(cat "$work/access" 2>/dev/null)" "the check of your access to $repo"
@@ -1968,7 +1969,7 @@ if [ "$access" -ne 0 ]; then
 	who=$(cat "$work/login" 2>/dev/null)
 	log "STOPPED: no access to $repo for ${who:-unknown}"
 	accounts_row ""
-	ui_stop "no access to the studio" "Ask Nikolay to add your GitHub account (${who:-unknown}) to the studio, then run banana update again."
+	ui_stop "no access to the studio" "Ask Nikolay to add your GitHub account (${who:-unknown}) to the studio, then run $again again."
 	exit 1
 fi
 log "You can read $repo."
