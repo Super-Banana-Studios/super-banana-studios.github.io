@@ -196,12 +196,12 @@ If that fails too, install App Installer from the Microsoft Store: $appInstaller
         Write-Host ''
         Write-Host "Setup stopped (exit code $LASTEXITCODE). The message above says what to do." -ForegroundColor Red
     }
-    else {
-        # The run wrote banana and maybe claude into a folder it put on the user PATH. This
-        # window is the person's own, so it picks up that PATH and both commands work here at once.
-        $paths = (@([Environment]::GetEnvironmentVariable('Path', 'User'), [Environment]::GetEnvironmentVariable('Path', 'Machine'), $env:Path) -join ';').Split(';')
-        $env:Path = ($paths | Where-Object { $_ } | Select-Object -Unique) -join ';'
-    }
+    # The run wrote banana and maybe claude into a folder it put on the user PATH. This window is
+    # the person's own, so it picks up that PATH and both commands work here at once, also after a
+    # stop whose note says to run banana update: tools/setup.sh sends nobody on Windows to a new
+    # terminal.
+    $paths = (@([Environment]::GetEnvironmentVariable('Path', 'User'), [Environment]::GetEnvironmentVariable('Path', 'Machine'), $env:Path) -join ';').Split(';')
+    $env:Path = ($paths | Where-Object { $_ } | Select-Object -Unique) -join ';'
 }
 catch {
     # No `exit` anywhere in this file: it runs inside the person's own PowerShell window,
