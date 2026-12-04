@@ -722,19 +722,19 @@ ui_init() {
 			if [ "$ui_ctype_was" = unset ]; then unset LC_CTYPE; else { LC_CTYPE=$ui_ctype_was; } 2>/dev/null; fi
 		fi
 	fi
-	g_dot=·
-	[ "${#ui_probe}" -eq 1 ] || g_dot=-
+	g_dot=· g_cut=…
+	[ "${#ui_probe}" -eq 1 ] || g_dot=- g_cut='~'
 
 	if [ -n "$ui_unicode" ]; then
 		ui_frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
-		g_ok=✓ g_full=━ g_empty=─
+		g_ok=✓ g_bad=× g_wait=· g_full=━ g_empty=─
 		g_tl=╭ g_tr=╮ g_bl=╰ g_br=╯ g_ml=├ g_mr=┤ g_side=│ g_line=─
 	else
 		ui_frames=('-' '\' '|' '/')
-		g_ok=√ g_full='=' g_empty='-'
+		g_ok=v g_bad=x g_wait=- g_full='=' g_empty='-'
 		g_tl=+ g_tr=+ g_bl=+ g_br=+ g_ml=+ g_mr=+ g_side='|' g_line=-
 	fi
-	g_bad=× g_warn=! g_wait=· g_ask=? g_arrow=→
+	g_warn=! g_ask=? g_arrow=→
 
 	c_acc="" c_look="" c_ok="" c_bad="" c_dim="" c_bold="" c_rst=""
 	[ -z "$ui_live" ] || [ -n "${NO_COLOR:-}" ] || ui_colours
@@ -742,8 +742,8 @@ ui_init() {
 	if [ -n "$c_rst" ] && [ -n "$ui_unicode" ] && [ "$ui_depth" -ge 256 ] && [ -n "${bn_frames:-}" ]; then ui_art_ok=1; fi
 
 	# The grid inside the text of the window: the glyph of a row at column 0, its label at 2, its
-	# detail at 12; notes and lines under the rows at 2.
-	ui_label_w=8 ui_bar_w=14 ui_slow=10
+	# detail at 12; notes and lines under the rows at 2. The bar has 12 cells.
+	ui_label_w=8 ui_bar_w=12 ui_slow=10
 	ui_spaces="                                        "
 	ui_col_text="" ui_col_note="  "
 	ui_drawn=0 ui_kept=0 ui_tick=0 ui_job="" ui_alt="" ui_resized="" ui_hook="" ui_partial="" ui_reading=""
@@ -799,16 +799,16 @@ ui_cols() {
 	ui_widths
 }
 
-# The window: the frame takes the whole width less one column, so a terminal that wraps at its last
-# column never wraps a frame line; inside it a space on each side. The banana box (36 columns, 4
-# columns of air after it) is there only when the text beside it keeps 36 columns or more. With no
-# terminal rows end before column 80 and notes before column 72.
+# The window: the frame takes the whole width (drawn with the line wrap off, ESC[?7l), inside it a
+# space on each side. The banana box (36 columns, 4 columns of air after it) is there only when the
+# text beside it keeps 36 columns or more: from 80 columns on. With no terminal rows end before
+# column 80 and notes before column 72.
 ui_widths() {
 	if [ -z "$ui_live" ]; then
 		ui_row_w=79 ui_text_w=72 ui_foot_w=72 ui_box=""
 		return 0
 	fi
-	ui_inner=$((ui_w - 5))
+	ui_inner=$((ui_w - 4))
 	[ "$ui_inner" -ge 10 ] || ui_inner=10
 	ui_box=""
 	if [ -n "$ui_art_ok" ] && [ $((ui_inner - 40)) -ge 36 ]; then ui_box=1; fi
@@ -908,8 +908,9 @@ ui_traps() {
 # ----- building the rows from plain text, then colour --------------------------------------------
 
 # Appends one piece of a row: $1 its colour, $2 its text, $3 its width in columns when the text
-# is not ASCII (a glyph, the bar). Text is cut to the room left; a piece with a width is drawn
-# whole or not at all, so nothing is ever cut inside a character or an escape code.
+# is not ASCII (a glyph, the bar). Text longer than the room left is cut, with … as its last cell;
+# a piece with a width is drawn whole or not at all, so nothing is ever cut inside a character or
+# an escape code.
 ui_seg() {
 	local t=$2 n
 	[ "$ui_room" -gt 0 ] || return 0
@@ -920,8 +921,8 @@ ui_seg() {
 			return 0
 		fi
 	else
-		[ "${#t}" -le "$ui_room" ] || t=${t:0:ui_room}
 		n=${#t}
+		if [ "$n" -gt "$ui_room" ]; then t="${t:0:ui_room-1}$g_cut" n=$ui_room; fi
 	fi
 	ui_room=$((ui_room - n))
 	if [ -n "$1" ] && [ -n "$t" ]; then ui_line="$ui_line$1$t$c_rst"; else ui_line="$ui_line$t"; fi
@@ -932,26 +933,17 @@ ui_pad() {
 	ui_padded=${ui_padded:0:$2}
 }
 
-# The bar fills toward its value one cell a frame, so a jump of many items slides. The counter is
-# right-aligned to at least 5 columns, and to the width of "total/total" when that is wider.
+# The bar fills toward its percent one cell a frame, so a jump slides.
 ui_bar_text() {
-	local cells=$1 target k=0 c w=5
-	target=$((ui_n * cells / (ui_total > 0 ? ui_total : 1)))
-	[ "$target" -le "$cells" ] || target=$cells
+	local target k=0
+	target=$((ui_n * ui_bar_w / 100))
+	[ "$target" -le "$ui_bar_w" ] || target=$ui_bar_w
 	if [ "$ui_shown" -lt "$target" ]; then ui_shown=$((ui_shown + 1)); else ui_shown=$target; fi
 	ui_full="" ui_empty=""
-	while [ "$k" -lt "$cells" ]; do
+	while [ "$k" -lt "$ui_bar_w" ]; do
 		if [ "$k" -lt "$ui_shown" ]; then ui_full="$ui_full$g_full"; else ui_empty="$ui_empty$g_empty"; fi
 		k=$((k + 1))
 	done
-	if [ "$ui_bar" = pct ]; then
-		c="$ui_n%"
-	else
-		c="$ui_n/$ui_total"
-		[ $((${#ui_total} * 2 + 1)) -le "$w" ] || w=$((${#ui_total} * 2 + 1))
-	fi
-	while [ "${#c}" -lt "$w" ]; do c=" $c"; done
-	ui_counter=$c
 }
 
 ui_clock() {
@@ -1050,8 +1042,11 @@ ui_window() {
 	ui_rows+=("$c_dim$g_bl$bar$g_br$c_rst")
 }
 
+# A row: glyph, label padded to 9, the detail in the room left (24 cells beside the banana). A busy
+# row shows its detail, a counter and the item ("7/13 drop-puzzle"), or a bar of 12 cells and the
+# percent ("━━━━━━━───── 58%"); after 10 s the time it takes follows.
 ui_row() {
-	local i=$1 glyph gc lc dc cells slow
+	local i=$1 glyph gc lc dc slow pct
 	ui_line="" ui_room=$ui_row_w
 	case "${ui_p_state[i]}" in
 		wait) glyph=$g_wait gc=$c_dim lc=$c_dim dc=$c_dim ;;
@@ -1073,24 +1068,16 @@ ui_row() {
 		[ "$ui_room" -gt "$slow" ] || slow=0
 		ui_room=$((ui_room - slow))
 	fi
-	if [ "${ui_p_state[i]}" = busy ] && [ -n "$ui_bar" ]; then
-		cells=$ui_bar_w
-		[ "$ui_room" -ge $((cells + 19)) ] || cells=$((ui_room - 19))
-		if [ "$cells" -ge 6 ]; then
-			ui_bar_text "$cells"
-			ui_seg "$c_acc" "$ui_full" "$ui_shown"
-			ui_seg "$c_dim" "$ui_empty" $((cells - ui_shown))
-			ui_seg "" "  "
-		else
-			ui_bar_text 1
-		fi
-		ui_seg "" "$ui_counter  "
-		if [ "$slow" -gt 0 ]; then
-			ui_pad "$ui_item" 18
-			ui_seg "$c_dim" "$ui_padded"
-		else
-			ui_seg "$c_dim" "$ui_item"
-		fi
+	if [ "${ui_p_state[i]}" = busy ] && [ "$ui_bar" = pct ]; then
+		ui_bar_text
+		ui_seg "$c_acc" "$ui_full" "$ui_shown"
+		ui_seg "$c_dim" "$ui_empty" $((ui_bar_w - ui_shown))
+		pct="    $ui_n%"
+		ui_seg "" " ${pct:${#pct}-4}"
+	elif [ "${ui_p_state[i]}" = busy ] && [ "$ui_bar" = count ]; then
+		ui_seg "" "$ui_n/$ui_total "
+		ui_seg "$c_dim" "$ui_item"
+		[ "$slow" -eq 0 ] || ui_seg "" "${ui_spaces:0:ui_room}"
 	else
 		ui_seg "$dc" "${ui_p_detail[i]}"
 	fi
@@ -1219,7 +1206,7 @@ ui_foot_rows() {
 # shorter than the block, the top of the block has scrolled away and the cursor cannot go up to
 # it: the frame starts at the first row still on the screen.
 ui_render() {
-	local out="${ESC}[?2026h" up=$ui_drawn i n=0
+	local out="${ESC}[?2026h${ESC}[?7l" up=$ui_drawn i n=0
 	[ "$up" -le $((ui_h - 1)) ] || up=$((ui_h - 1))
 	[ "$up" -ge 0 ] || up=0
 	i=$((ui_drawn - up))
@@ -1264,17 +1251,16 @@ ui_begin() {
 	name=${name##*/}
 	name=${name%.git}
 	case "${1:-}" in
-		first) ui_head="setting up this computer for the studio" ;;
+		first) ui_head="setting up this computer" ;;
 		update) ui_head="freshening up your apps and projects" ;;
-		get) ui_head="lining up the studio projects you can get" ;;
-		open) ui_head="lining up the projects you can open in Unity" ;;
+		get) ui_head="lining up the studio projects" ;;
+		open) ui_head="lining up your projects" ;;
 		*) ui_head="showing off its tricks" ;;
 	esac
 	if [ -n "$name" ]; then
 		case "$1" in
-			update) ui_head="freshening up first, then opening $name" ;;
-			get) ui_head="getting $name ready to open" ;;
-			open) ui_head="opening $name in Unity" ;;
+			update | open) ui_head="opening $name" ;;
+			get) ui_head="getting $name" ;;
 		esac
 	fi
 	ui_pose=0 ui_speed=0 ui_busy=0 ui_down="" ui_t0=$SECONDS ui_foot_lines=()
