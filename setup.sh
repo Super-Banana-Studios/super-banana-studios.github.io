@@ -1530,8 +1530,10 @@ ui_watch() {
 # the tool's lines. Full ($1 "full"), for a tool that redraws its own screen like an Ink app, which
 # a short scroll region breaks: what to do on line 1, a rule under it, and the rest of the screen
 # to the tool. A resize while the tool runs is drawn after it. Afterwards the screen comes back as
-# it was, and the rows go on. With no terminal: the lines of what to do, then the tool, with its
-# output where the plain lines go.
+# it was, and the rows go on. With the output in a file or a pipe: the lines of what to do, then
+# the tool, on the terminal (/dev/tty), as sudo, git and ssh ask there; the file gets neither, and
+# gh, which asks only when its output is a terminal, still asks. With no terminal at all (CI, cron)
+# nobody could answer, so the run stops at once instead of waiting.
 ui_prompt() {
 	local rc full="" rule="" k=0
 	[ "$1" != full ] || {
@@ -1539,10 +1541,15 @@ ui_prompt() {
 		shift
 	}
 	[ -n "$ui_live" ] || {
+		if ! { : </dev/tty; } 2>/dev/null; then
+			printf 'STOPPED: %s needs a terminal to ask in, and this run has none.\n' "$1" >>"$ui_log"
+			ui_p_notes[ui_cur]=""
+			ui_stop "needs a terminal" "This step asks you something, and this run has no terminal to ask in. Run the same command in a terminal window."
+			exit 1
+		fi
 		ui_foot_rows
-		[ "$ui_foot_acts" -eq 0 ] || printf '%s\n' "${ui_foot_lines[@]:0:ui_foot_acts}" >&7
-		ui_drawn=$((ui_drawn + ui_foot_acts))
-		"$@" >&7 2>&7
+		[ "$ui_foot_acts" -eq 0 ] || printf '%s\n' "${ui_foot_lines[@]:0:ui_foot_acts}" >/dev/tty
+		"$@" </dev/tty >/dev/tty 2>&1
 		rc=$?
 		ui_p_notes[ui_cur]=""
 		return "$rc"
@@ -1738,7 +1745,10 @@ log "----- the starter started on $kernel $machine: setup.sh $repo${branch:+ --b
 first_phase=Apps
 first_since=0
 mode=$(printf '%s' "${BANANA_MODE:-update}" | tr '[:upper:]' '[:lower:]')
-project=${BANANA_PROJECT:-}
+# Only banana get names its project in the header: banana update foo stops on its extra word in
+# tools/setup.sh, under this header.
+project=""
+[ "$mode" != get ] || project=${BANANA_PROJECT:-}
 head_mode=$mode
 [ -n "${BANANA_MODE:-}" ] || head_mode=first
 # What a stop asks the person to run again. A first run has no banana in this shell: the starter
